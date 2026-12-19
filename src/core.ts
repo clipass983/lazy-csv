@@ -1,9 +1,14 @@
+import { Dialect } from './dialect.js'
 import { Reader, type Source } from './source.js'
-import { Locator, parse, encode } from './csv.js'
+import { Locator, parse } from './csv.js'
 import { Edits, type RowId } from './edits.js'
 export type { RowId, Source }
 
 export interface Options {
+  /** Tab or one printable ASCII character other than a double quote. */
+  delimiter?: string
+  /** Validate UTF-8, quote placement and record terminators as input is consumed. */
+  strict?: boolean
   indexBudgetBytes?: number
   cacheBytes?: number
   recentRows?: number
@@ -29,12 +34,13 @@ export class RowTooLargeError extends RangeError {
   }
 }
 
-function copy(cells: readonly string[]) {
+function copy(cells: readonly string[], strict: boolean) {
   if (!Array.isArray(cells) || !cells.length) throw TypeError('Expected cells')
   const values = new Array<string>(cells.length)
   for (let i = 0; i < cells.length; i++) {
     const cell = cells[i]
     if (typeof cell !== 'string') throw TypeError('Expected string cells')
+    if (strict && /[\uD800-\uDFFF]/u.test(cell)) throw TypeError('Unpaired surrogate in cell')
     values[i] = cell
   }
   return values
@@ -45,6 +51,7 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
 export class TableCore {
+  private readonly dialect: Dialect
   private reader: Reader
   private locator: Locator
   private edits = new Edits()
@@ -55,14 +62,15 @@ export class TableCore {
 
   constructor(private source: Source, {
     indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0,
-    maxRowBytes = Number.MAX_SAFE_INTEGER
+    maxRowBytes = Number.MAX_SAFE_INTEGER, delimiter, strict
   }: Options = {}) {
     for (const n of [source.size, indexBudgetBytes, cacheBytes, recentRows, maxRowBytes])
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid size')
     if (!cacheBytes) throw RangeError('Empty cache')
+    this.dialect = new Dialect(delimiter, strict)
     this.maxRowBytes = maxRowBytes
     this.reader = new Reader(source, cacheBytes)
-    this.locator = new Locator(this.reader, source.size, indexBudgetBytes, recentRows)
+    this.locator = new Locator(this.reader, source.size, indexBudgetBytes, recentRows, this.dialect)
   }
 
   stats() {
@@ -100,9 +108,20 @@ export class TableCore {
     }
   }
 
-  private lookup(n: number, signal?: AbortSignal): Promise<Row | undefined> {
+  /** Strictly validate the immutable source and return its original row count. */
+  validate({ signal }: { signal?: AbortSignal } = {}): Promise<number> {
+    return this.enqueue(() => this.locator.validate(signal))
+  }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     if (this.closing) return Promise.reject(Error('Closed table'))
-    const task = this.queue.then(async () => {
+    const task = this.queue.then(operation)
+    this.queue = task.then(() => {}, () => {})
+    return task
+  }
+
+  private lookup(n: number, signal?: AbortSignal): Promise<Row | undefined> {
+    return this.enqueue(async () => {
       signal?.throwIfAborted()
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid row')
       const target = this.edits.resolve(n)
@@ -121,15 +140,13 @@ export class TableCore {
       if (bytes > this.maxRowBytes) throw new RowTooLargeError(id, bytes, this.maxRowBytes)
       const data = await this.reader.row(span.start, span.end, signal)
       const text = decoder.decode(data).replace(/\r?\n$/, '')
-      return { id, cells: parse(span.start ? text : text.replace(/^\uFEFF/, '')) }
+      return { id, cells: parse(span.start ? text : text.replace(/^\uFEFF/, ''), this.dialect.delimiter) }
     })
-    this.queue = task.then(() => {}, () => {})
-    return task
   }
 
   replaceRow(id: RowId, cells: readonly string[]) {
     this.check()
-    this.edits.change(id, copy(cells))
+    this.edits.change(id, copy(cells, this.dialect.strict))
   }
 
   deleteRow(id: RowId) {
@@ -141,14 +158,14 @@ export class TableCore {
   insertBefore(id: RowId, cells: readonly string[]): RowId {
     this.check()
     if (!id) throw TypeError('Expected row ID')
-    const added = this.edits.insert(id, copy(cells))
+    const added = this.edits.insert(id, copy(cells, this.dialect.strict))
     this.revision++
     return added
   }
 
   appendRow(cells: readonly string[]): RowId {
     this.check()
-    const added = this.edits.insert(undefined, copy(cells))
+    const added = this.edits.insert(undefined, copy(cells, this.dialect.strict))
     this.revision++
     return added
   }
@@ -156,8 +173,8 @@ export class TableCore {
   protected chunks(): AsyncGenerator<Uint8Array, void> {
     this.check()
     const { groups, tail } = this.edits.snapshot()
-    const reader = this.reader, size = this.source.size
-    if (!groups.length && !tail.length) return reader.range(0, size)
+    const { reader, locator, dialect } = this, size = this.source.size
+    if (!groups.length && !tail.length) return locator.range(0, size)
     async function ending(end: number) {
       if (!end || (await reader.at(end-1))[0] !== 10) return ''
       return end >= 2 && (await reader.at(end-2))[0] === 13 ? '\r\n' : '\n'
@@ -172,7 +189,7 @@ export class TableCore {
             (await reader.at(from))[0] === 239 && (await reader.at(from+1))[0] === 187 &&
             (await reader.at(from+2))[0] === 191) yield new Uint8Array([239,187,191])
         empty = false
-        yield* reader.range(from, to)
+        yield* locator.range(from, to)
       }
       // Keep the BOM ahead of any insertion, even when the input is BOM-only.
       if (size >= 3 && (groups[0]?.span.start === 0 || (size === 3 && tail.length))) {
@@ -195,14 +212,14 @@ export class TableCore {
         if (before.length || replacement) empty = false
         const eol = await ending(span.end)
         for (const cells of before) {
-          pending += encode(cells) + (eol || '\n')
+          pending += dialect.encode(cells) + (eol || '\n')
           if (pending.length >= 65536) {
             yield encoder.encode(pending)
             pending = ''
           }
         }
         if (replacement !== undefined) {
-          if (replacement) pending += encode(replacement) + eol
+          if (replacement) pending += dialect.encode(replacement) + eol
           needsSeparator = !!replacement && !eol
           cursor = span.end
         }
@@ -227,7 +244,7 @@ export class TableCore {
         pending = ''
         for (let i = 0; i < tail.length; i++) {
           const suffix = eol || (i+1 < tail.length ? '\n' : '')
-          pending += encode(tail[i]) + suffix
+          pending += dialect.encode(tail[i]) + suffix
           if (pending.length >= 65536 || i === tail.length - 1) {
             yield encoder.encode(pending)
             pending = ''

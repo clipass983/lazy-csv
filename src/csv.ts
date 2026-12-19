@@ -1,20 +1,7 @@
+import { Dialect, Field, Record, checkEnd, invalid } from './dialect.js'
 import { Reader } from './source.js'
 
 export interface Span { index: number; start: number; end: number }
-
-// The state is a base offset into a byte transition table. A quoted LF
-// stays in Quoted. Only an unquoted LF emits Record, then resets to Field.
-const Field = 0, Bare = 256, Quoted = 512, Closing = 768, Record = 1024
-const transitions = new Uint16Array(1024)
-for (const state of [Field, Bare, Quoted, Closing]) {
-  transitions.fill(state === Quoted ? Quoted : Bare, state, state + 256)
-  if (state !== Quoted) {
-    transitions[state + 44] = Field
-    transitions[state + 10] = Record
-  }
-}
-transitions[Field + 34] = transitions[Closing + 34] = Quoted
-transitions[Quoted + 34] = Closing
 
 export class Locator {
   private fixed: Float64Array
@@ -30,7 +17,8 @@ export class Locator {
   parsed = 0
   hits = 0
 
-  constructor(private reader: Reader, private size: number, budget: number, hot: number) {
+  constructor(private reader: Reader, private size: number, budget: number, hot: number,
+    private dialect = new Dialect()) {
     const slots = Math.floor(budget / 24)
     if (hot >= slots) throw RangeError('Insufficient index budget')
     this.stride = Math.max(64, Math.ceil(size / (slots - hot)))
@@ -43,8 +31,58 @@ export class Locator {
       hits: this.hits, stride: this.stride, indexBytes: this.fixed.byteLength + this.recent.byteLength }
   }
 
+  private async hasBom(compact: boolean, signal?: AbortSignal) {
+    return this.size >= 3 && (await this.reader.at(0, compact, signal))[0] === 239 &&
+      (await this.reader.at(1, compact, signal))[0] === 187 &&
+      (await this.reader.at(2, compact, signal))[0] === 191
+  }
+
+  // All edited source spans are already indexed. Only the final raw range
+  // can include an unindexed suffix. Validate it without advancing the index
+  // or sharing mutable parser state with another stream or a concurrent seek.
+  range(from: number, to: number): AsyncGenerator<Uint8Array, void> {
+    if (!this.dialect.strict || to <= this.pos) return this.reader.range(from, to)
+    return this.checkedRange(from, to, this.pos, this.count)
+  }
+
+  private async *checkedRange(from: number, to: number, frontier: number, row: number) {
+    const { transitions } = this.dialect
+    if (!frontier && await this.hasBom(false)) frontier = 3
+    let state = Field
+    for await (const chunk of this.reader.range(from, to)) {
+      for (let i = Math.max(0, frontier - from); i < chunk.length; i++) {
+        state = transitions[state + chunk[i]]
+        if (state >= Record) {
+          if (state !== Record) invalid(state, row, from+i)
+          row++
+          state = Field
+        }
+      }
+      from += chunk.length
+      if (from === this.size) checkEnd(state, row, from)
+      yield chunk
+    }
+  }
+
+  // A strict index already proves the entire committed prefix valid. Loose
+  // checkpoints do not, so use a separate scanner with just its origin slot.
+  async validate(signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted()
+    const scan = this.dialect.strict ? this :
+      new Locator(this.reader, this.size, 24, 0, new Dialect(this.dialect.delimiter, true))
+    try {
+      // Even one-byte records cannot have an index equal to the file size.
+      await scan.find(this.size, signal)
+      signal?.throwIfAborted()
+      return scan.count
+    } finally {
+      if (scan !== this) this.parsed += scan.parsed
+    }
+  }
+
   async find(index: number, signal?: AbortSignal): Promise<Span | undefined> {
     const { fixed, recent, stride, size } = this
+    const { transitions } = this.dialect
     const slot = (index % (recent.length / 3)) * 3
     if (recent.length && recent[slot] === index + 1) {
       this.hits++
@@ -77,8 +115,7 @@ export class Locator {
     const compact = !extend && stride <= 2048
     // Check a split BOM only when starting at byte zero. No checkpoint
     // can fall inside the prefix (minimum stride is 64).
-    if (pos === 0 && size >= 3 && (await this.reader.at(0, compact, signal))[0] === 239 &&
-        (await this.reader.at(1, compact, signal))[0] === 187 && (await this.reader.at(2, compact, signal))[0] === 191) {
+    if (pos === 0 && await this.hasBom(compact, signal)) {
       pos = 3
       this.parsed += 3
       if (size === 3) {
@@ -105,7 +142,11 @@ export class Locator {
         const limit = Math.min(data.length, next - base)
         while (i < limit) {
           state = transitions[state + data[i++]]
-          if (state === Record) {
+          if (state >= Record) {
+            if (state !== Record) {
+              this.parsed += i
+              invalid(state, count, base+i-1)
+            }
             state = Field
             const end = base + i
             if (count++ === index) {
@@ -121,7 +162,7 @@ export class Locator {
       this.parsed += i
     }
     if (pos === size && start < size) {
-      if (state === Quoted) throw SyntaxError('Unclosed quoted field')
+      checkEnd(state, count, size, this.dialect.strict)
       if (count++ === index) result = { index, start, end: size }
       start = size
     }
@@ -143,7 +184,7 @@ export class Locator {
   }
 }
 
-export function parse(text: string) {
+export function parse(text: string, delimiter: string) {
   const cells: string[] = []
   let i = 0
   for (;;) {
@@ -159,15 +200,10 @@ export function parse(text: string) {
       }
     }
     // Preserve bare quotes and any suffix after a closing quote verbatim.
-    const end = text.indexOf(',', i)
+    const end = text.indexOf(delimiter, i)
     cells.push(value + text.slice(i, end < 0 ? text.length : end))
     if (end < 0) break
     i = end + 1
   }
   return cells
-}
-
-export function encode(cells: readonly string[]) {
-  if (!cells.length) throw RangeError('Expected at least one cell')
-  return cells.map(s => /[",\r\n]/.test(s) || !s || s.startsWith('\uFEFF') ? '"' + s.replaceAll('"','""') + '"' : s).join(',')
 }

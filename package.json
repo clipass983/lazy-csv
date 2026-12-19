@@ -19,13 +19,14 @@
   ],
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test test.mjs fuzz.test.mjs browser.test.mjs range.test.mjs",
+    "test": "npm run build && node --test test.mjs fuzz.test.mjs browser.test.mjs range.test.mjs dialect.test.mjs",
     "bench": "npm run build && node bench.mjs",
     "example": "npm run build && node example.mjs",
     "prepare": "npm run build",
     "review": "npm run build && node bench-review.mjs",
     "bench:final": "npm run build && node bench-final.mjs",
-    "bench:range": "npm run build && node bench-range.mjs"
+    "bench:range": "npm run build && node bench-range.mjs",
+    "bench:dialect": "npm run build && node bench-dialect.mjs"
   },
   "engines": {
     "node": ">=22"

@@ -21,3 +21,10 @@
 - Reuse consecutive row boundaries during indexed reads and look up appended
   records directly by ID for replacement.
 - Fixed rejection of genuine Uint8Array source results from other JS realms.
+- Added a per-table `delimiter` for tab-separated and other single-byte
+  ASCII formats, shared by indexing, decoding and edit serialization.
+- Added opt-in `strict` CSV and UTF-8 checks for row reads and streaming.
+  `CsvSyntaxError` reports the error code, original row and absolute byte.
+- Added cancellable `validate()` to check the original source before saving
+  and count its records without decoding whole rows. Strict tables reuse
+  verified checkpoints. Existing defaults remain permissive.

@@ -92,9 +92,31 @@ try {
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
 - `stream()` captures a snapshot at call time and returns a Node Readable or a browser `ReadableStream<Uint8Array>`. Unedited ranges retain their bytes. Saving requires writing the whole result to a separate destination. Keep the input immutable. Reads are serialized. Await them before editing. Finish or cancel streams before calling `await table.close()`. Closing drains accepted row requests and active input reads, and rejects new row requests, edits and streams.
 
-## CSV rules
+## Delimiters and input validation
 
-Comma delimiter, LF or CRLF. Only a double quote at the exact start of a field opens a quoted field. In `12"` and ` "x"` quotes are literal. Spaces and tabs are never trimmed. Inside quotes, doubled quotes decode to one quote and newlines remain data. Text after a closing quote is retained until the comma or record end. Unclosed quoted fields throw on scanning to EOF. A leading UTF-8 BOM is preserved on output. BOM-only input has zero rows. If deleting a prefix exposes a literal U+FEFF at byte zero, a BOM is added to preserve that character on reload. This is not a strict validator.
+Both entry points accept `delimiter` and `strict`. The default delimiter is a comma. Use `'\t'` for tab-separated data or `';'` for a semicolon. A delimiter must be one tab or one printable ASCII character (space through tilde) other than a double quote. The same delimiter applies to indexing, reading and writing edited cells. No delimiter is inferred from the file name.
+
+```js
+import { openCsv, CsvSyntaxError } from 'lazytable'
+
+const table = await openCsv('data.tsv', { delimiter: '\t', strict: true })
+try {
+  const originalRows = await table.validate()
+  console.log(originalRows)
+  if (originalRows) console.log((await table.getRow(0)).cells)
+} catch (error) {
+  if (!(error instanceof CsvSyntaxError)) throw error
+  console.error(error.code, error.rowIndex, error.byteOffset)
+} finally {
+  await table.close()
+}
+```
+
+- **Default** (`strict: false`). LF and CRLF end records. Only a double quote at the exact start of a field opens a quoted field. Quotes in `12"` and ` "x"` are literal. A suffix after a closing quote and a lone CR are data. An unclosed quoted field throws during a seek to EOF. Malformed UTF-8 is decoded with replacement characters. Raw streaming preserves the original bytes.
+- **Strict** (`strict: true`). Check UTF-8 and CSV syntax while locating rows, including any skipped records. Reject bare quotes, any suffix after a closing quote, and lone CR outside quotes. Reject unpaired UTF-16 surrogates in edits with TypeError. Both modes preserve whitespace, embedded newlines in quotes, and the initial UTF-8 BOM. Doubled quotes inside quotes decode to one. A BOM-only file has zero records. If prefix deletion exposes a literal U+FEFF, output adds a BOM to protect that character. Column counts can vary.
+- **Preflight**. `await table.validate({ signal })` or `await table.validate()` strictly checks the entire original input and returns its original row count, excluding edits. It does not materialize rows or enforce `maxRowBytes`. In strict mode it extends the verified index to EOF. In default mode each call scans separately from byte zero without changing the regular index. Cancellation follows the same rules as `rows()`.
+- **Output**. Strict streams check the remaining unverified input as it is consumed. An error can arrive after earlier chunks have been delivered. If malformed input must be caught before writing, call `validate()` first and keep the input immutable. Stream checks do not advance the index.
+- **Diagnostics**. Both entry points export `CsvSyntaxError` and the type `CsvErrorCode`. The first detected issue reports a zero-based original logical `rowIndex` and absolute `byteOffset` including any BOM. Codes are `BARE_QUOTE`, `AFTER_QUOTE`, `BARE_CR`, `INVALID_UTF8` and `UNCLOSED_QUOTE`. The offset identifies the offending byte (the CR for a lone CR), or the file size for an incomplete sequence or missing closing quote at EOF.
 
 ## Resources and limits
 
@@ -104,7 +126,7 @@ Comma delimiter, LF or CRLF. Only a double quote at the exact start of a field o
 
 ## Benchmarks in the repository
 
-Use `npm run bench:range` for 50,000 appends, 2,000 replacements and sequential reads from an 8 MiB file. Run `npm run bench:final` for interleaved edits, 50,000 appends and a 64 MiB real file. Use `npm run review` for in-memory scanning and 20,000 edits. `npm run bench` temporarily creates up to 10 GiB in the working directory. Set one variable to 1 to select a subset. See ASTRA_REPORT.md for measurements.
+Use `npm run bench:dialect` for a 32 MiB comparison of default reads, strict reads and validation. Use `npm run bench:range` for 50,000 appends, 2,000 replacements and sequential reads from an 8 MiB file. Run `npm run bench:final` for interleaved edits, 50,000 appends and a 64 MiB real file. Use `npm run review` for in-memory scanning and 20,000 edits. `npm run bench` temporarily creates up to 10 GiB in the working directory. Set one variable to 1 to select a subset. See ASTRA_REPORT.md for measurements.
 
 - `SMALL_ONLY` — 64 MiB export and access patterns
 - `EXPORT_ONLY` — 64 MiB export

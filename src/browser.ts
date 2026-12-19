@@ -1,5 +1,6 @@
 import { TableCore, type Options } from './core.js'
 import type { Source } from './source.js'
+export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
 /** File extends Blob. Only the requested slices are materialized. */

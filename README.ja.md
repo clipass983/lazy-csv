@@ -92,9 +92,31 @@ try {
 - `appendRow` は空ファイルにも使え、読み込みを行いません。追加行を行番号で取得するときは元ファイルの末尾の確定が必要です。追記は元の終端 LF または CRLF を継承します。終端改行なしなら LF で区切り、最終行は改行なしです。末尾がデータの CR なら、その CR を保つため区切りを CRLF にします。
 - `stream()` は呼び出し時点の編集を反映し、Node では Readable、ブラウザ用入口では `ReadableStream<Uint8Array>` を返します。未編集範囲は元のバイトを保ちます。保存には別の出力先への全量書き出しが必要です。入力は変更しないでください。行取得は直列化されます。取得完了後に編集し、全ストリームの終了またはキャンセル後に `await table.close()` を呼びます。close は受付済みの行取得と進行中の入力読込を待ち、新しい取得・編集・ストリーム作成を拒否します。
 
-## CSV の解釈
+## 区切り文字と入力検証
 
-カンマ区切りで改行は LF または CRLF です。セル先頭の二重引用符だけが引用を開始します。`12"` や ` "x"` の引用符は文字として残ります。空白やタブは除去しません。引用内で二重化した引用符は 1 文字に戻し、改行はデータとして扱います。閉じ引用符の後の文字は次のカンマか行末まで保持します。引用が閉じないまま末尾に達すると走査時に例外が出ます。先頭の UTF-8 BOM は出力時に保ち、BOM だけの入力は 0 行です。先頭行の削除によりデータの U+FEFF が先頭に露出する場合、再読込で文字が消えないよう BOM を付けます。厳密な形式検証は行いません。
+両方の入口で `delimiter` と `strict` を指定できます。既定はカンマです。タブ区切りには `'\t'`、セミコロン区切りには `';'` を使います。タブ、または空白からチルダまでの印字可能な ASCII 文字のうち二重引用符を除く 1 文字を指定します。索引、取得、編集したセルの出力には同じ区切り文字を使います。ファイル名からの自動判定は行いません。
+
+```js
+import { openCsv, CsvSyntaxError } from 'lazytable'
+
+const table = await openCsv('data.tsv', { delimiter: '\t', strict: true })
+try {
+  const originalRows = await table.validate()
+  console.log(originalRows)
+  if (originalRows) console.log((await table.getRow(0)).cells)
+} catch (error) {
+  if (!(error instanceof CsvSyntaxError)) throw error
+  console.error(error.code, error.rowIndex, error.byteOffset)
+} finally {
+  await table.close()
+}
+```
+
+- **既定**（`strict: false`）。改行は LF または CRLF です。セル先頭の二重引用符だけが引用を開始します。`12"` や ` "x"` の引用符は文字として残ります。閉じ引用符の後の文字や単独 CR はデータです。行の探索中に引用が閉じないまま EOF に達すると例外が出ます。不正な UTF-8 は置換文字に変換して読み、未編集の出力では元バイトを保ちます。
+- **厳密モード**（`strict: true`）。目的の行までに通過する行も含め、走査時に UTF-8 と CSV の構文を検査します。裸の引用符、閉じ引用符の後の接尾辞、引用外の単独 CR を拒否します。編集値に対を成さない UTF-16 サロゲートがあると TypeError が出ます。両モードとも空白、引用内改行、先頭 UTF-8 BOM を保持し、引用内の二重化した引用符を 1 文字に戻します。BOM だけなら 0 行です。先頭行削除でデータの U+FEFF が先頭に露出するときは BOM を補います。行ごとに列数が違っても構いません。
+- **事前検査**。`await table.validate({ signal })` または `await table.validate()` で編集前の元入力全体を厳密に検査し、元行数を返します。行全体を展開せず、`maxRowBytes` は適用しません。厳密モードでは検証済み索引を EOF まで延長します。既定モードでは通常の索引を変更せず毎回先頭から別途走査します。中断の扱いは `rows()` と同じです。
+- **出力**。厳密モードではストリームの消費に合わせて未検証の入力を調べます。先行チャンクの出力後にエラーになる場合があります。不正入力を保存前に検出するには先に `validate()` を呼び、入力を変更しないでください。ストリーム検査で索引は伸びません。
+- **エラー位置**。両方の入口で `CsvSyntaxError` と型 `CsvErrorCode` を公開します。最初に検出した問題の元の論理行番号 `rowIndex` と BOM を含む絶対バイト位置 `byteOffset` はともに 0 始まりです。コードは `BARE_QUOTE`、`AFTER_QUOTE`、`BARE_CR`、`INVALID_UTF8`、`UNCLOSED_QUOTE` です。位置は違反を検出したバイト（単独 CR はその CR）、EOF で文字や引用が途切れた場合はファイルサイズです。
 
 ## リソースと制約
 
@@ -104,7 +126,7 @@ try {
 
 ## リポジトリ内のベンチマーク
 
-`npm run bench:range` は 5 万行の追記、2,000 行の置換、8 MiB のファイルの連続取得を測定します。`npm run bench:final` は交互編集、5 万行の追記、64 MiB の実ファイルを測定します。メモリ上の走査と 2 万件の編集は `npm run review`、作業ディレクトリに最大 10 GiB を一時生成する測定は `npm run bench` です。下記の変数を 1 つだけ 1 にすると対象を絞れます。測定結果は ASTRA_REPORT.md にあります。
+`npm run bench:dialect` は 32 MiB の既定・厳密モードでの取得と事前検査を比較します。`npm run bench:range` は 5 万行の追記、2,000 行の置換、8 MiB のファイルの連続取得を測定します。`npm run bench:final` は交互編集、5 万行の追記、64 MiB の実ファイルを測定します。メモリ上の走査と 2 万件の編集は `npm run review`、作業ディレクトリに最大 10 GiB を一時生成する測定は `npm run bench` です。下記の変数を 1 つだけ 1 にすると対象を絞れます。測定結果は ASTRA_REPORT.md にあります。
 
 - `SMALL_ONLY` — 64 MiB の出力とアクセス傾向比較
 - `EXPORT_ONLY` — 64 MiB の出力
