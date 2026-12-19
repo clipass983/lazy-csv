@@ -53,7 +53,9 @@ export class Edits {
   private issued = new WeakSet<RowId>()
   private groups = new Map<number, Group>()
   private tail: Added[] = []
-  private owners = new Map<RowId, Group | null>()
+  // The owner of a tail ID is the entry itself, so replacing it needs
+  // neither an array scan nor a second ID index.
+  private owners = new Map<RowId, Group | Added>()
   private serial = 0
   private shifts?: Shift
 
@@ -108,20 +110,27 @@ export class Edits {
   }
 
   insert(anchor: RowId | undefined, cells: string[]) {
-    const group = !anchor ? null : 'added' in anchor ? this.owner(anchor) : this.original(anchor)
+    const owner = !anchor ? null : 'added' in anchor ? this.owner(anchor) : this.original(anchor)
+    const group = owner && 'span' in owner ? owner : null
     const list = group?.before ?? this.tail
     const position = anchor && 'added' in anchor ? list.findIndex(a => a.id === anchor) : list.length
     const id = Object.freeze({ added: ++this.serial })
-    if (position === list.length) list.push({ id, cells })
-    else list.splice(position, 0, { id, cells })
-    this.owners.set(id, group)
+    const entry = { id, cells }
+    if (position === list.length) list.push(entry)
+    else list.splice(position, 0, entry)
+    this.owners.set(id, group ?? entry)
     if (group) this.shifts = adjust(this.shifts, group)
     return id
   }
 
   change(id: RowId, cells: string[] | null) {
     if ('added' in id) {
-      const group = this.owner(id)
+      const owner = this.owner(id)
+      if (cells && 'cells' in owner) {
+        owner.cells = cells
+        return
+      }
+      const group = 'span' in owner ? owner : null
       const list = group?.before ?? this.tail
       const i = list.findIndex(a => a.id === id)
       if (cells) list[i].cells = cells

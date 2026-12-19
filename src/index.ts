@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { TableCore, type Options } from './core.js'
-export type { Options, Source, RowId } from './core.js'
+export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
 export class LazyTable extends TableCore {
   stream(): Readable {

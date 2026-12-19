@@ -14,16 +14,18 @@
   },
   "files": [
     "dist",
-    "README.ja.md"
+    "README.ja.md",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test test.mjs fuzz.test.mjs browser.test.mjs",
+    "test": "npm run build && node --test test.mjs fuzz.test.mjs browser.test.mjs range.test.mjs",
     "bench": "npm run build && node bench.mjs",
     "example": "npm run build && node example.mjs",
     "prepare": "npm run build",
     "review": "npm run build && node bench-review.mjs",
-    "bench:final": "npm run build && node bench-final.mjs"
+    "bench:final": "npm run build && node bench-final.mjs",
+    "bench:range": "npm run build && node bench-range.mjs"
   },
   "engines": {
     "node": ">=22"

@@ -5,6 +5,12 @@ export interface Source {
   close?(): Promise<void>
 }
 
+// The intrinsic checks the actual typed array kind, even across frames.
+// instanceof rejects foreign views and toString alone allows spoofed tags.
+const arrayKind = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag
+)!.get!
+
 export class Reader {
   bytesRead = 0
   reads = 0
@@ -22,7 +28,8 @@ export class Reader {
     await this.source.close?.()
   }
 
-  async at(offset: number, compact = false) {
+  async at(offset: number, compact = false, signal?: AbortSignal) {
+    signal?.throwIfAborted()
     if (this.closed) throw Error('Closed table')
     const relative = offset - this.base
     if (relative >= 0 && relative < this.cache.length) return this.cache.subarray(relative)
@@ -31,21 +38,22 @@ export class Reader {
     const base = Math.floor(offset / width) * width
     this.active++
     try {
-      return await this.load(base, offset, width)
+      return await this.load(base, offset, width, signal)
     } finally {
       if (!--this.active) this.drained?.()
     }
   }
 
-  private async load(base: number, offset: number, width: number) {
+  private async load(base: number, offset: number, width: number, signal?: AbortSignal) {
     const length = Math.min(width, this.source.size - base)
     const data = new Uint8Array(length)
     for (let n = 0; n < length;) {
       const part = await this.source.read(base + n, length - n)
       this.reads++
-      if (!(part instanceof Uint8Array) || !part.length || part.length > length - n) throw Error('Invalid source read')
+      if (arrayKind.call(part) !== 'Uint8Array' || !part.length || part.length > length - n) throw Error('Invalid source read')
       data.set(part, n)
       this.bytesRead += part.length
+      signal?.throwIfAborted()
       n += part.length
     }
     this.base = base
@@ -54,16 +62,19 @@ export class Reader {
   }
 
   // Internal view for decoding. Never expose the cache itself to stream users.
-  async row(start: number, end: number) {
-    const first = await this.at(start, end-start <= 4096)
+  async row(start: number, end: number, signal?: AbortSignal) {
+    const first = await this.at(start, end-start <= 4096, signal)
+    signal?.throwIfAborted()
     if (first.length >= end-start) return first.subarray(0, end-start)
     const result = new Uint8Array(end-start)
     result.set(first)
     let n = first.length
     while (n < result.length) {
-      const next = await this.at(start+n)
+      const next = await this.at(start+n, false, signal)
+      signal?.throwIfAborted()
       const part = next.subarray(0, result.length-n)
       result.set(part,n)
+      signal?.throwIfAborted()
       n += part.length
     }
     return result

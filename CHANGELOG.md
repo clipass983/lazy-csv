@@ -14,3 +14,10 @@
 - Verified on a generated 10 GiB CSV: first-row edit after reading 64 KiB,
   full index build and edited full-stream consumption measured in
   ASTRA_REPORT.md.
+- Added lazy `rows({ start, end, signal })` iteration over visible rows, with
+  exclusive end bounds, cooperative cancellation and detection of structural edits.
+- Added `maxRowBytes` and `RowTooLargeError` to prevent decoding oversized
+  source records while preserving their editable IDs and raw streaming.
+- Reuse consecutive row boundaries during indexed reads and look up appended
+  records directly by ID for replacement.
+- Fixed rejection of genuine Uint8Array source results from other JS realms.

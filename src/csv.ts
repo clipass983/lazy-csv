@@ -23,6 +23,10 @@ export class Locator {
   private pos = 0
   private count = 0
   private start = 0
+  // Separate from the indexed frontier. These two scalars are always in
+  // original coordinates, even when visible positions shift after edits.
+  private following = -1
+  private boundary = 0
   parsed = 0
   hits = 0
 
@@ -39,11 +43,13 @@ export class Locator {
       hits: this.hits, stride: this.stride, indexBytes: this.fixed.byteLength + this.recent.byteLength }
   }
 
-  async find(index: number): Promise<Span | undefined> {
+  async find(index: number, signal?: AbortSignal): Promise<Span | undefined> {
     const { fixed, recent, stride, size } = this
     const slot = (index % (recent.length / 3)) * 3
     if (recent.length && recent[slot] === index + 1) {
       this.hits++
+      this.following = index + 1
+      this.boundary = recent[slot+2]
       return { index, start: recent[slot+1], end: recent[slot+2] }
     }
     const extend = index >= this.count
@@ -60,12 +66,19 @@ export class Locator {
       count = fixed[lo*3]
       start = fixed[lo*3+1]
       state = fixed[lo*3+2]
+      // Resume at the most advanced valid starting point. A checkpoint
+      // inside a huge row can still be better than the preceding row end.
+      if (index === this.following && this.boundary > pos) {
+        pos = start = this.boundary
+        count = index
+        state = Field
+      }
     }
     const compact = !extend && stride <= 2048
     // Check a split BOM only when starting at byte zero. No checkpoint
     // can fall inside the prefix (minimum stride is 64).
-    if (pos === 0 && size >= 3 && (await this.reader.at(0,compact))[0] === 239 &&
-        (await this.reader.at(1))[0] === 187 && (await this.reader.at(2))[0] === 191) {
+    if (pos === 0 && size >= 3 && (await this.reader.at(0, compact, signal))[0] === 239 &&
+        (await this.reader.at(1, compact, signal))[0] === 187 && (await this.reader.at(2, compact, signal))[0] === 191) {
       pos = 3
       this.parsed += 3
       if (size === 3) {
@@ -76,7 +89,8 @@ export class Locator {
     let next = extend ? Math.ceil(pos / stride) * stride : size
     let result: Span | undefined
     while (pos < size && !result) {
-      const data = await this.reader.at(pos,compact)
+      const data = await this.reader.at(pos, compact, signal)
+      signal?.throwIfAborted()
       const base = pos
       let i = 0
       while (i < data.length && !result) {
@@ -115,6 +129,10 @@ export class Locator {
       this.pos = pos
       this.start = start
       this.count = count
+    }
+    if (result) {
+      this.following = index + 1
+      this.boundary = result.end
     }
     if (recent.length && result) {
       recent[slot] = index + 1

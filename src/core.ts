@@ -7,6 +7,26 @@ export interface Options {
   indexBudgetBytes?: number
   cacheBytes?: number
   recentRows?: number
+  /** Limit materialization of a source record, including BOM and terminator. */
+  maxRowBytes?: number
+}
+
+export interface Row {
+  id: RowId
+  cells: string[]
+}
+
+export interface RowRange {
+  start?: number
+  end?: number
+  signal?: AbortSignal
+}
+
+export class RowTooLargeError extends RangeError {
+  constructor(readonly id: RowId, readonly bytes: number, readonly limit: number) {
+    super(`Source row has ${bytes} bytes, exceeding maxRowBytes (${limit})`)
+    this.name = 'RowTooLargeError'
+  }
 }
 
 function copy(cells: readonly string[]) {
@@ -28,15 +48,19 @@ export class TableCore {
   private reader: Reader
   private locator: Locator
   private edits = new Edits()
+  private readonly maxRowBytes: number
+  private revision = 0
   private closing?: Promise<void>
   private queue = Promise.resolve()
 
   constructor(private source: Source, {
-    indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0
+    indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0,
+    maxRowBytes = Number.MAX_SAFE_INTEGER
   }: Options = {}) {
-    for (const n of [source.size, indexBudgetBytes, cacheBytes, recentRows])
+    for (const n of [source.size, indexBudgetBytes, cacheBytes, recentRows, maxRowBytes])
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid size')
     if (!cacheBytes) throw RangeError('Empty cache')
+    this.maxRowBytes = maxRowBytes
     this.reader = new Reader(source, cacheBytes)
     this.locator = new Locator(this.reader, source.size, indexBudgetBytes, recentRows)
   }
@@ -50,22 +74,52 @@ export class TableCore {
     if (this.closing) throw Error('Closed table')
   }
 
-  getRow(n: number): Promise<{ id: RowId; cells: string[] }> {
+  async getRow(n: number): Promise<Row> {
+    const row = await this.lookup(n)
+    if (!row) throw RangeError('Row out of range')
+    return row
+  }
+
+  /** Iterate visible rows in [start, end). Replacements are allowed;
+   * structural edits invalidate an active iterator to prevent skipped rows. */
+  async *rows({ start = 0, end = Number.MAX_SAFE_INTEGER, signal }: RowRange = {}): AsyncGenerator<Row, void> {
+    this.check()
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start)
+      throw RangeError('Invalid row range')
+    const revision = this.revision
+    const verify = () => {
+      signal?.throwIfAborted()
+      if (revision !== this.revision) throw Error('Row positions changed during iteration')
+    }
+    for (let i = start; i < end; i++) {
+      verify()
+      const row = await this.lookup(i, signal)
+      verify()
+      if (!row) return
+      yield row
+    }
+  }
+
+  private lookup(n: number, signal?: AbortSignal): Promise<Row | undefined> {
     if (this.closing) return Promise.reject(Error('Closed table'))
     const task = this.queue.then(async () => {
+      signal?.throwIfAborted()
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid row')
       const target = this.edits.resolve(n)
       if (typeof target !== 'number') return { id: target.id, cells: [...target.cells] }
-      const span = await this.locator.find(target)
+      const span = await this.locator.find(target, signal)
+      signal?.throwIfAborted()
       if (!span) {
         const row = this.edits.appended(target - this.locator.stats().indexedRows)
-        if (!row) throw RangeError('Row out of range')
+        if (!row) return undefined
         return { id: row.id, cells: [...row.cells] }
       }
       const id = this.edits.issue(span)
       const changed = this.edits.replacement(span)
       if (changed) return { id, cells: [...changed] }
-      const data = await this.reader.row(span.start, span.end)
+      const bytes = span.end - span.start
+      if (bytes > this.maxRowBytes) throw new RowTooLargeError(id, bytes, this.maxRowBytes)
+      const data = await this.reader.row(span.start, span.end, signal)
       const text = decoder.decode(data).replace(/\r?\n$/, '')
       return { id, cells: parse(span.start ? text : text.replace(/^\uFEFF/, '')) }
     })
@@ -81,17 +135,22 @@ export class TableCore {
   deleteRow(id: RowId) {
     this.check()
     this.edits.change(id, null)
+    this.revision++
   }
 
   insertBefore(id: RowId, cells: readonly string[]): RowId {
     this.check()
     if (!id) throw TypeError('Expected row ID')
-    return this.edits.insert(id, copy(cells))
+    const added = this.edits.insert(id, copy(cells))
+    this.revision++
+    return added
   }
 
   appendRow(cells: readonly string[]): RowId {
     this.check()
-    return this.edits.insert(undefined, copy(cells))
+    const added = this.edits.insert(undefined, copy(cells))
+    this.revision++
+    return added
   }
 
   protected chunks(): AsyncGenerator<Uint8Array, void> {

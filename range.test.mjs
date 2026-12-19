@@ -1,0 +1,149 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { runInNewContext } from 'node:vm'
+import { buffer } from 'node:stream/consumers'
+import { LazyTable } from 'lazytable'
+import { openBlob } from 'lazytable/browser'
+
+function table(input, options={}) {
+  const b=Buffer.from(input)
+  return new LazyTable({size:b.length,read:async(p,n)=>b.subarray(p,p+n)},options)
+}
+
+test('accept actual Uint8Array from other realms but reject other views and spoofs',async()=>{
+  const foreign=runInNewContext('new Uint8Array([97,10])')
+  const source=part=>new LazyTable({size:2,read:async()=>part})
+  const t=source(foreign)
+  assert.deepEqual((await t.getRow(0)).cells,['a'])
+  for(const part of [new Uint8ClampedArray(2),new Int8Array(2),new DataView(new ArrayBuffer(2)),
+    {[Symbol.toStringTag]:'Uint8Array',length:2}]) {
+    await assert.rejects(source(part).getRow(0),/Invalid source read/)
+  }
+})
+
+test('source row limit protects allocation and supplies an editable original ID',async()=>{
+  const {RowTooLargeError}=await import('lazytable')
+  const huge='\uFEFF"'+('猫\n'.repeat(300000))+'"\r\n'
+  const input=huge+'last'
+  const t=table(input,{cacheBytes:1024,maxRowBytes:4})
+  let id
+  await assert.rejects(t.getRow(0),e=>{
+    assert.ok(e instanceof RowTooLargeError)
+    assert.equal(e.bytes,Buffer.byteLength(huge))
+    assert.equal(e.limit,4)
+    id=e.id
+    return true
+  })
+  assert.equal(t.stats().bytesRead,Buffer.byteLength(input))
+  assert.deepEqual((await t.getRow(1)).cells,['last'])
+  assert.deepEqual(await buffer(t.stream()),Buffer.from(input))
+  t.replaceRow(id,['replacement'])
+  assert.deepEqual((await t.getRow(0)).cells,['replacement'])
+  assert.equal((await buffer(t.stream())).toString(),'\uFEFFreplacement\r\nlast')
+  t.deleteRow(id)
+  assert.deepEqual((await t.getRow(0)).cells,['last'])
+  for (const limit of [-1,1.5,NaN,Infinity]) assert.throws(()=>table('',{maxRowBytes:limit}),RangeError)
+})
+
+test('iterate a lazy visible half-open range, replace rows, stop early and interleave',async()=>{
+  const t=table('first\n"second\nline"\nthird\nlast',{cacheBytes:2})
+  const first=(await t.getRow(0)).id
+  t.insertBefore(first,['header'])
+  t.appendRow(['tail'])
+  const seen=[]
+  for await(const row of t.rows({start:1,end:3})) {
+    seen.push(row.cells[0])
+    t.replaceRow(row.id,['changed'])
+  }
+  assert.deepEqual(seen,['first','second\nline'])
+  assert.equal(t.stats().indexedRows,2)
+  t.deleteRow(first)
+  const a=t.rows({start:1}), b=t.rows({start:2})
+  assert.deepEqual((await a.next()).value.cells,['changed'])
+  assert.deepEqual((await b.next()).value.cells,['third'])
+  assert.deepEqual((await a.next()).value.cells,['third'])
+  assert.deepEqual((await b.next()).value.cells,['last'])
+  assert.deepEqual((await a.next()).value.cells,['last'])
+  assert.deepEqual((await a.next()).value.cells,['tail'])
+  assert.equal((await a.next()).done,true)
+  assert.deepEqual(await Array.fromAsync(t.rows({start:99})),[])
+  const lazy=table('x\n'.repeat(100000),{cacheBytes:8})
+  for await(const row of lazy.rows()) {assert.deepEqual(row.cells,['x']);break}
+  assert.equal(lazy.stats().indexedRows,1)
+  assert.equal(lazy.stats().bytesRead,8)
+})
+
+test('ranges distinguish EOF from input errors and reject structural edits',async()=>{
+  for(const op of ['insert','append','delete']) {
+    const t=table('a\nb')
+    const it=t.rows()
+    const {id}=(await it.next()).value
+    if(op==='insert') t.insertBefore(id,['x'])
+    if(op==='append') t.appendRow(['z'])
+    if(op==='delete') t.deleteRow(id)
+    await assert.rejects(it.next(),/positions changed/)
+  }
+  const t=table('abc')
+  for(const range of [{start:-1},{start:2,end:1},{end:1.5},{start:NaN}])
+    await assert.rejects(t.rows(range).next(),RangeError)
+  assert.equal((await t.rows({start:1,end:1}).next()).done,true)
+  assert.equal(t.stats().reads,0)
+  await t.close()
+  await assert.rejects(t.rows().next(),/Closed/)
+  const broken=new LazyTable({size:1,read:async()=>{throw RangeError('source failure')}})
+  await assert.rejects(broken.rows().next(),/source failure/)
+})
+
+test('abort a short read midway through a cold seek, then resume correctly',async()=>{
+  const controller=new AbortController()
+  const bytes=Buffer.from('a\n'.repeat(900))
+  let count=0
+  const t=new LazyTable({size:bytes.length,async read(p) {
+    if(++count===250) controller.abort(new Error('stop'))
+    return bytes.subarray(p,p+1)
+  }},{cacheBytes:128,indexBudgetBytes:480})
+  await t.getRow(0)
+  await assert.rejects(t.rows({start:800,signal:controller.signal}).next(),/stop/)
+  assert.equal(count,250)
+  assert.equal(t.stats().indexedRows,1)
+  await assert.rejects(t.rows({signal:controller.signal}).next(),/stop/)
+  assert.equal(count,250)
+  assert.equal((await t.getRow(800)).id.start,1600)
+  assert.equal((await t.getRow(1)).id.start,2)
+})
+
+test('sequential restarts use the previous original end without changing index allocation',async()=>{
+  const rows=['a,12"','"b\nc",d','猫😀','"a""b",x','末尾']
+  const input=rows.join('\r\n')
+  for (const recentRows of [0,1,2]) {
+    const t=table(input,{indexBudgetBytes:24*(1+recentRows),recentRows,cacheBytes:1})
+    await t.getRow(4)
+    const before=t.stats()
+    const values=await Array.fromAsync(t.rows(),r=>r.cells)
+    assert.deepEqual(values,[['a','12"'],['b\nc','d'],['猫😀'],['a"b','x'],['末尾']])
+    assert.ok(t.stats().parsedBytes-before.parsedBytes<=Buffer.byteLength(input))
+    assert.equal(t.stats().indexBytes,before.indexBytes)
+  }
+})
+
+test('tail replacement by ID survives shifting, deletion and snapshots',async()=>{
+  const t=table('')
+  const a=t.appendRow(['a']), b=t.appendRow(['b'])
+  const c=t.insertBefore(b,['c'])
+  const snapshot=t.stream()
+  t.deleteRow(a)
+  t.replaceRow(b,['B'])
+  t.replaceRow(c,['C'])
+  assert.equal((await buffer(snapshot)).toString(),'a\nc\nb')
+  assert.equal((await buffer(t.stream())).toString(),'C\nB')
+  assert.equal((await t.getRow(1)).id,b)
+  assert.throws(()=>t.replaceRow(a,['oops']))
+})
+
+test('Blob range shares the byte limit and oversize error contract',async()=>{
+  const {RowTooLargeError}=await import('lazytable/browser')
+  const t=openBlob(new Blob(['猫\r\nx']),{maxRowBytes:4,cacheBytes:1})
+  await assert.rejects(t.rows().next(),e=>e instanceof RowTooLargeError && e.bytes===5)
+  assert.deepEqual(await Array.fromAsync(t.rows({start:1,end:5}),r=>r.cells),[['x']])
+  await t.close()
+})

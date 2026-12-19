@@ -1,6 +1,6 @@
 import { TableCore, type Options } from './core.js'
 import type { Source } from './source.js'
-export type { Options, Source, RowId } from './core.js'
+export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
 /** File extends Blob. Only the requested slices are materialized. */
 export class BlobSource implements Source {
