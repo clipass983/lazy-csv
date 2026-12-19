@@ -28,3 +28,5 @@
 - Added cancellable `validate()` to check the original source before saving
   and count its records without decoding whole rows. Strict tables reuse
   verified checkpoints. Existing defaults remain permissive.
+- Look up inserted records directly by ID for replacement, so replacing many
+  rows inserted before the same original row no longer rescans the group.

@@ -1,7 +1,7 @@
 import type { Span } from './csv.js'
 
 export type RowId = Readonly<Span> | Readonly<{ added: number }>
-type Added = { id: RowId; cells: string[] }
+type Added = { id: RowId; cells: string[]; group: Group | undefined }
 type Group = { span: Span; before: Added[]; replacement?: string[] | null }
 // Only structural edits participate in this AVL tree. Each subtree stores
 // its net change in row count, relative to immutable original row numbers.
@@ -53,9 +53,9 @@ export class Edits {
   private issued = new WeakSet<RowId>()
   private groups = new Map<number, Group>()
   private tail: Added[] = []
-  // The owner of a tail ID is the entry itself, so replacing it needs
-  // neither an array scan nor a second ID index.
-  private owners = new Map<RowId, Group | Added>()
+  // Keep the entry itself stable across splices. Only structural changes
+  // need to locate it in its group (or the tail for appended rows).
+  private added = new Map<RowId, Added>()
   private serial = 0
   private shifts?: Shift
 
@@ -103,42 +103,38 @@ export class Edits {
     return g
   }
 
-  private owner(id: RowId) {
-    const group = this.owners.get(id)
-    if (group === undefined) throw Error('Unknown or deleted row')
-    return group
+  private entry(id: RowId) {
+    const entry = this.added.get(id)
+    if (!entry) throw Error('Unknown or deleted row')
+    return entry
   }
 
   insert(anchor: RowId | undefined, cells: string[]) {
-    const owner = !anchor ? null : 'added' in anchor ? this.owner(anchor) : this.original(anchor)
-    const group = owner && 'span' in owner ? owner : null
+    const target = anchor && 'added' in anchor ? this.entry(anchor) : undefined
+    const group = anchor && !('added' in anchor) ? this.original(anchor) : target?.group
     const list = group?.before ?? this.tail
-    const position = anchor && 'added' in anchor ? list.findIndex(a => a.id === anchor) : list.length
+    const position = target ? list.indexOf(target) : list.length
     const id = Object.freeze({ added: ++this.serial })
-    const entry = { id, cells }
+    const entry = { id, cells, group }
     if (position === list.length) list.push(entry)
     else list.splice(position, 0, entry)
-    this.owners.set(id, group ?? entry)
+    this.added.set(id, entry)
     if (group) this.shifts = adjust(this.shifts, group)
     return id
   }
 
   change(id: RowId, cells: string[] | null) {
     if ('added' in id) {
-      const owner = this.owner(id)
-      if (cells && 'cells' in owner) {
-        owner.cells = cells
+      const entry = this.entry(id)
+      if (cells) {
+        entry.cells = cells
         return
       }
-      const group = 'span' in owner ? owner : null
+      const { group } = entry
       const list = group?.before ?? this.tail
-      const i = list.findIndex(a => a.id === id)
-      if (cells) list[i].cells = cells
-      else {
-        list.splice(i, 1)
-        this.owners.delete(id)
-        if (group) this.shifts = adjust(this.shifts, group)
-      }
+      list.splice(list.indexOf(entry), 1)
+      this.added.delete(id)
+      if (group) this.shifts = adjust(this.shifts, group)
     } else {
       const group = this.original(id)
       group.replacement = cells
