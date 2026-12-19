@@ -1,0 +1,203 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { buffer } from 'node:stream/consumers'
+import { LazyTable } from 'lazytable'
+
+function random(seed) {
+  return n => {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0
+    return Math.floor(seed*n/2**32)
+  }
+}
+function memory(input,options={},short=Infinity) {
+  const b=Buffer.from(input)
+  return new LazyTable({size:b.length,read:async(p,n)=>b.subarray(p,p+Math.min(n,short))}, options)
+}
+
+// Independent whole-string grammar. Quoted content is matched before the
+// unquoted suffix. The terminator is handled separately from the field.
+function reference(input) {
+  const rows=[]
+  let p=input.startsWith('\uFEFF')?1:0
+  const field=/(?:"((?:[^"]|"")*)")?([^,\n]*)(,|\n|$)/y
+  while(p<input.length) {
+    const row=[]
+    for (;;) {
+      field.lastIndex=p
+      const [,quoted='',suffix,separator]=field.exec(input)
+      p=field.lastIndex
+      row.push(quoted.replaceAll('""','"')+(separator==='\n'?suffix.replace(/\r$/,''):suffix))
+      if(separator!==',') break
+    }
+    rows.push(row)
+  }
+  return rows
+}
+
+test('seeded CSV grammar, exact pass-through and random restarts',async()=>{
+  const rand=random(98123)
+  const tokens=['','a','12"',' "x','"x""z"suffix','"\r\n"','"a,b"','孤😀','\r','"x"\t"', 'a\rb','""','a""','"\n"','\uFEFFz']
+  for(let trial=0;trial<100;trial++) {
+    let csv=rand(2)?'\uFEFF':''
+    for(let n=1+rand(14);n>0;n--) {
+      csv+=Array.from({length:1+rand(6)},()=>tokens[rand(tokens.length)]).join(',')
+      if(n>1||rand(2)) csv+=rand(2)?'\r\n':'\n'
+    }
+    const expected=reference(csv)
+    const hot=rand(4)
+    const t=memory(csv,{cacheBytes:[1,2,7,64][rand(4)],indexBudgetBytes:24*(hot+1+rand(5)),recentRows:hot},1+rand(4))
+    await assert.rejects(t.getRow(expected.length),RangeError)
+    for(let i=expected.length-1;i>=0;i--) {
+      for(const n of [i,rand(expected.length)]) assert.deepEqual((await t.getRow(n)).cells,expected[n],JSON.stringify(csv))
+    }
+    assert.deepEqual(await buffer(t.stream()),Buffer.from(csv))
+    await t.close()
+  }
+})
+
+test('large multiline field spanning many checkpoints',async()=>{
+  const value='猫😀,\n"'.repeat(120000)
+  const input='"'+value.replaceAll('"','""')+'",x\r\nend'
+  const t=memory(input,{cacheBytes:4093,indexBudgetBytes:65536},701)
+  assert.deepEqual((await t.getRow(1)).cells,['end'])
+  assert.deepEqual((await t.getRow(0)).cells,[value,'x'])
+  assert.deepEqual(await buffer(t.stream()),Buffer.from(input))
+})
+
+test('seeded 5000 mixed operations against a flat array and serialized bytes',async()=>{
+  const rand=random(702)
+  const rows=Array.from({length:350},(_,i)=>[String(i)])
+  const serialize=()=>rows.map(row=>row.map(s=>s===''||/[",\r\n]/.test(s)?'"'+s.split('"').join('""')+'"':s).join(',')+'\n').join('')
+  const t=memory(serialize(),{cacheBytes:97,recentRows:5,indexBudgetBytes:240})
+  const first=await t.getRow(0)
+  t.replaceRow(first.id,rows[0]=['early'])
+  assert.equal(t.stats().indexedRows,1)
+  for(let i=0;i<5000;i++) {
+    const n=rand(rows.length)
+    const row=await t.getRow(n)
+    assert.deepEqual(row.cells,rows[n])
+    const cells=[String(i),['','京','"x','a,b','line\n2','\r'][rand(6)]]
+    const op=rand(100)
+    if(op<22) {t.insertBefore(row.id,cells);rows.splice(n,0,cells)}
+    else if(op<49) {t.deleteRow(row.id);rows.splice(n,1)}
+    else if(op<73) {t.replaceRow(row.id,cells);rows[n]=cells}
+    else if(op<90) {t.appendRow(cells);rows.push(cells)}
+    else if(op<92) assert.equal((await buffer(t.stream())).toString(),serialize())
+  }
+  assert.equal((await buffer(t.stream())).toString(),serialize())
+  for(let i=0;i<rows.length;i++) assert.deepEqual((await t.getRow(i)).cells,rows[i])
+  await assert.rejects(t.getRow(rows.length),RangeError)
+})
+
+test('short reads, transient failure and invalid responses do not poison the frontier',async()=>{
+  const bytes=Buffer.from('one\ntwo\nthree')
+  for(const bad of [()=>{throw Error('I/O')},()=>new Uint8Array(),()=>new Uint8Array(99)]) {
+    let fail=true
+    const t=new LazyTable({size:bytes.length,async read(p) {
+      if(fail && p===6) {fail=false;return bad()}
+      return bytes.subarray(p,p+1)
+    }},{cacheBytes:2,indexBudgetBytes:24})
+    await t.getRow(0)
+    await assert.rejects(t.getRow(2))
+    assert.equal(t.stats().indexedRows,1)
+    assert.deepEqual((await t.getRow(2)).cells,['three'])
+    assert.deepEqual(await buffer(t.stream()),bytes)
+  }
+})
+
+test('parallel rows and streams observe their snapshots',async()=>{
+  const input='a,b\n'.repeat(120)
+  const t=memory(input,{cacheBytes:3,indexBudgetBytes:48,recentRows:1},1)
+  const old=t.stream()
+  t.replaceRow((await t.getRow(0)).id,['changed'])
+  const [a,b,...rows]=await Promise.all([buffer(old),buffer(t.stream()),...[119,0,1,90].map(n=>t.getRow(n))])
+  assert.equal(a.toString(),input)
+  assert.equal(b.toString(),'changed\n'+input.slice(4))
+  assert.deepEqual(rows.map(r=>r.cells[0]),['a','changed','a','a'])
+})
+
+test('deleting a prefix does not turn cell data into a BOM',async()=>{
+  const t=memory('remove\n\uFEFFliteral,1\n',{cacheBytes:1})
+  t.deleteRow((await t.getRow(0)).id)
+  const out=await buffer(t.stream())
+  assert.deepEqual(reference(out.toString()),[['\uFEFFliteral','1']])
+})
+
+test('reject sparse cells, missing anchors and malformed source reads',async()=>{
+  const t=memory('a')
+  assert.throws(()=>t.appendRow(new Array(1)),TypeError)
+  assert.throws(()=>t.insertBefore(undefined,['x']))
+  const malformed=new LazyTable({size:1,read:async()=>({})})
+  await assert.rejects(malformed.getRow(0),/Invalid source read/)
+})
+
+test('close drains accepted requests and concurrent close callers await source close',async()=>{
+  let done=false, calls=0
+  const t=new LazyTable({size:1,read:async()=>Buffer.from('a'),
+    async close(){calls++; await new Promise(r=>setTimeout(r,10));done=true}})
+  const pending=t.getRow(0)
+  const closing=t.close()
+  const again=t.close().then(()=>done)
+  await assert.rejects(t.getRow(0),/Closed/)
+  assert.throws(()=>t.stream(),/Closed/)
+  assert.throws(()=>t.appendRow(['x']),/Closed/)
+  assert.deepEqual((await pending).cells,['a'])
+  assert.equal(await again,true)
+  await closing
+  assert.equal(calls,1)
+})
+
+test('short seeks use a smaller block, replay from a compact cache stays exact',async()=>{
+  const input='ab😀\n'.repeat(30000)
+  const t=memory(input,{recentRows:16})
+  await t.getRow(29999)
+  const prev=t.stats().bytesRead
+  assert.deepEqual((await t.getRow(1500)).cells,['ab😀'])
+  assert.ok(t.stats().bytesRead-prev<=8192)
+  assert.deepEqual((await t.getRow(1500)).cells,['ab😀'])
+  assert.deepEqual(await buffer(t.stream()),Buffer.from(input))
+})
+
+test('parallel close waits for in-flight source reads and propagates close failure',async()=>{
+  let release,started
+  const gate=new Promise(r=>{release=r})
+  const start=new Promise(r=>{started=r})
+  let active=false
+  const t=new LazyTable({size:1,async read(){
+    active=true;started();await gate;active=false;return Uint8Array.of(120)
+  },async close(){assert.equal(active,false);throw Error('close failed')}})
+  const bytes=buffer(t.stream())
+  await start
+  const close=t.close()
+  await new Promise(r=>setImmediate(r))
+  release()
+  await assert.rejects(close,/close failed/)
+  await assert.rejects(t.close(),/close failed/)
+  assert.equal((await bytes).toString(),'x')
+})
+
+test('stream failures leave the cache reusable, and chunks never alias it',async()=>{
+  const input=Buffer.from('a\nb\nc\n')
+  let fail=true
+  const t=new LazyTable({size:input.length,async read(p,n){
+    if(fail && p===2){fail=false;throw Error('transient error')}
+    return input.subarray(p,p+n)
+  }},{cacheBytes:2})
+  await assert.rejects(buffer(t.stream()),/transient error/)
+  const emitted=await buffer(t.stream())
+  emitted.fill(0)
+  assert.deepEqual((await t.getRow(2)).cells,['c'])
+  assert.deepEqual(await buffer(t.stream()),input)
+  await t.close()
+})
+
+test('large append batch, snapshot across flush and defensive cell copies',async()=>{
+  const t=memory('')
+  const cells=['東京,one']
+  for(let i=0;i<10000;i++) t.appendRow(cells)
+  cells[0]='mutated'
+  const old=t.stream()
+  t.deleteRow((await t.getRow(9999)).id)
+  assert.equal((await buffer(old)).toString(),Array(10000).fill('"東京,one"').join('\n'))
+  assert.equal((await buffer(t.stream())).toString(),Array(9999).fill('"東京,one"').join('\n'))
+})

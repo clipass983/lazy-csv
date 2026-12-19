@@ -1,0 +1,186 @@
+import { Reader, type Source } from './source.js'
+import { Locator, parse, encode } from './csv.js'
+import { Edits, type RowId } from './edits.js'
+export type { RowId, Source }
+
+export interface Options {
+  indexBudgetBytes?: number
+  cacheBytes?: number
+  recentRows?: number
+}
+
+function copy(cells: readonly string[]) {
+  if (!Array.isArray(cells) || !cells.length) throw TypeError('Expected cells')
+  const values = new Array<string>(cells.length)
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i]
+    if (typeof cell !== 'string') throw TypeError('Expected string cells')
+    values[i] = cell
+  }
+  return values
+}
+
+const encoder = new TextEncoder()
+// BOM handling belongs to the file, not the individual row.
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
+
+export class TableCore {
+  private reader: Reader
+  private locator: Locator
+  private edits = new Edits()
+  private closing?: Promise<void>
+  private queue = Promise.resolve()
+
+  constructor(private source: Source, {
+    indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0
+  }: Options = {}) {
+    for (const n of [source.size, indexBudgetBytes, cacheBytes, recentRows])
+      if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid size')
+    if (!cacheBytes) throw RangeError('Empty cache')
+    this.reader = new Reader(source, cacheBytes)
+    this.locator = new Locator(this.reader, source.size, indexBudgetBytes, recentRows)
+  }
+
+  stats() {
+    const { reads, bytesRead } = this.reader
+    return { reads, bytesRead, ...this.locator.stats() }
+  }
+
+  private check() {
+    if (this.closing) throw Error('Closed table')
+  }
+
+  getRow(n: number): Promise<{ id: RowId; cells: string[] }> {
+    if (this.closing) return Promise.reject(Error('Closed table'))
+    const task = this.queue.then(async () => {
+      if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid row')
+      const target = this.edits.resolve(n)
+      if (typeof target !== 'number') return { id: target.id, cells: [...target.cells] }
+      const span = await this.locator.find(target)
+      if (!span) {
+        const row = this.edits.appended(target - this.locator.stats().indexedRows)
+        if (!row) throw RangeError('Row out of range')
+        return { id: row.id, cells: [...row.cells] }
+      }
+      const id = this.edits.issue(span)
+      const changed = this.edits.replacement(span)
+      if (changed) return { id, cells: [...changed] }
+      const data = await this.reader.row(span.start, span.end)
+      const text = decoder.decode(data).replace(/\r?\n$/, '')
+      return { id, cells: parse(span.start ? text : text.replace(/^\uFEFF/, '')) }
+    })
+    this.queue = task.then(() => {}, () => {})
+    return task
+  }
+
+  replaceRow(id: RowId, cells: readonly string[]) {
+    this.check()
+    this.edits.change(id, copy(cells))
+  }
+
+  deleteRow(id: RowId) {
+    this.check()
+    this.edits.change(id, null)
+  }
+
+  insertBefore(id: RowId, cells: readonly string[]): RowId {
+    this.check()
+    if (!id) throw TypeError('Expected row ID')
+    return this.edits.insert(id, copy(cells))
+  }
+
+  appendRow(cells: readonly string[]): RowId {
+    this.check()
+    return this.edits.insert(undefined, copy(cells))
+  }
+
+  protected chunks(): AsyncGenerator<Uint8Array, void> {
+    this.check()
+    const { groups, tail } = this.edits.snapshot()
+    const reader = this.reader, size = this.source.size
+    if (!groups.length && !tail.length) return reader.range(0, size)
+    async function ending(end: number) {
+      if (!end || (await reader.at(end-1))[0] !== 10) return ''
+      return end >= 2 && (await reader.at(end-2))[0] === 13 ? '\r\n' : '\n'
+    }
+    async function* output() {
+      let cursor = 0
+      let empty = true
+      // Deleting leading rows may expose a literal U+FEFF at byte zero.
+      // Add a file BOM so a subsequent reader retains the cell byte sequence.
+      async function* original(from: number, to: number) {
+        if (empty && from && to - from >= 3 &&
+            (await reader.at(from))[0] === 239 && (await reader.at(from+1))[0] === 187 &&
+            (await reader.at(from+2))[0] === 191) yield new Uint8Array([239,187,191])
+        empty = false
+        yield* reader.range(from, to)
+      }
+      // Keep the BOM ahead of any insertion, even when the input is BOM-only.
+      if (size >= 3 && (groups[0]?.span.start === 0 || (size === 3 && tail.length))) {
+        const prefix = await reader.row(0, 3)
+        if (decoder.decode(prefix) === '\uFEFF') {
+          empty = false
+          cursor = 3
+          yield prefix.slice()
+        }
+      }
+      let pending = ''
+      let needsSeparator = false
+      for (const { span, before, replacement } of groups) {
+        if (cursor < span.start) {
+          if (pending) yield encoder.encode(pending)
+          pending = ''
+          yield* original(cursor, span.start)
+          cursor = span.start
+        }
+        if (before.length || replacement) empty = false
+        const eol = await ending(span.end)
+        for (const cells of before) {
+          pending += encode(cells) + (eol || '\n')
+          if (pending.length >= 65536) {
+            yield encoder.encode(pending)
+            pending = ''
+          }
+        }
+        if (replacement !== undefined) {
+          if (replacement) pending += encode(replacement) + eol
+          needsSeparator = !!replacement && !eol
+          cursor = span.end
+        }
+        if (pending.length >= 65536) {
+          yield encoder.encode(pending)
+          pending = ''
+        }
+      }
+      if (pending) yield encoder.encode(pending)
+      if (cursor < size) {
+        yield* original(cursor, size)
+        needsSeparator = true
+      }
+      if (tail.length) {
+        const eol = await ending(size)
+        if (needsSeparator && !eol) {
+          // A trailing bare CR belongs to the original cell. Use CRLF
+          // to keep that byte separate from the new record separator.
+          const bareCR = cursor < size && (await reader.at(size-1))[0] === 13
+          yield encoder.encode(bareCR ? '\r\n' : '\n')
+        }
+        pending = ''
+        for (let i = 0; i < tail.length; i++) {
+          const suffix = eol || (i+1 < tail.length ? '\n' : '')
+          pending += encode(tail[i]) + suffix
+          if (pending.length >= 65536 || i === tail.length - 1) {
+            yield encoder.encode(pending)
+            pending = ''
+          }
+        }
+      }
+    }
+    return output()
+  }
+
+  close(): Promise<void> {
+    return this.closing ??= this.queue.then(() => this.reader.close())
+  }
+}
+

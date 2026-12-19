@@ -1,0 +1,36 @@
+{
+  "name": "lazytable",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.ja.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test.mjs fuzz.test.mjs browser.test.mjs",
+    "bench": "npm run build && node bench.mjs",
+    "example": "npm run build && node example.mjs",
+    "prepare": "npm run build",
+    "review": "npm run build && node bench-review.mjs",
+    "bench:final": "npm run build && node bench-final.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "typescript": "5.6.3"
+  },
+  "license": "MIT"
+}
