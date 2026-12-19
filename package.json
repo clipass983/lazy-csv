@@ -1,6 +1,18 @@
 {
   "name": "lazytable",
   "version": "0.1.0",
+  "description": "Partially read and edit huge CSV/TSV files with small memory: byte-range reads, a resumable index, diff edits, and streaming output for Node.js and browsers.",
+  "keywords": [
+    "csv",
+    "tsv",
+    "large-file",
+    "streaming",
+    "parser",
+    "editor",
+    "browser",
+    "typescript"
+  ],
+  "author": "clipasu",
   "type": "module",
   "exports": {
     ".": {

@@ -13,7 +13,7 @@
   ReadableStream output; the core has no Node or Buffer dependency.
 - Verified on a generated 10 GiB CSV: first-row edit after reading 64 KiB,
   full index build and edited full-stream consumption measured in
-  ASTRA_REPORT.md.
+  docs/astra-report-history.md.
 - Added lazy `rows({ start, end, signal })` iteration over visible rows, with
   exclusive end bounds, cooperative cancellation and detection of structural edits.
 - Added `maxRowBytes` and `RowTooLargeError` to prevent decoding oversized
