@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Expand regression coverage for concurrent reads and close, edit histories, stream snapshots and cancellation, and File/Blob slice boundaries.
 - Speed up validation by consuming the transition out of an unquoted field in the scan loop.
 - Reject directory paths in openCsv with EISDIR and prevent missing cells when an array shrinks during validation.
 - Speed up CSV indexing and validation by avoiding repeated lookups near the ends of unquoted fields.

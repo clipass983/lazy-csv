@@ -201,3 +201,141 @@ test('large append batch, snapshot across flush and defensive cell copies',async
   assert.equal((await buffer(old)).toString(),Array(10000).fill('"東京,one"').join('\n'))
   assert.equal((await buffer(t.stream())).toString(),Array(9999).fill('"東京,one"').join('\n'))
 })
+
+test('1000 edit histories preserve visible IDs, cells and serialized rows', async () => {
+  const { openBlob } = await import('lazy-csv/browser')
+  const pick = random(1800327)
+  for (let run = 0; run < 1000; run++) {
+    const bom = run % 2 ? '\uFEFF' : ''
+    const eol = ['', '\n', '\r\n'][run % 3]
+    const bytes = Buffer.from(bom + 'a\r\nb\nc' + eol)
+    const table = new LazyTable({
+      size: bytes.length, read: async (i,n) => bytes.subarray(i,i+n)
+    }, { cacheBytes: 1 + pick(10), indexBudgetBytes: 96, recentRows: pick(3) })
+    const model = []
+    for (let i = 0; i < 3; i++) model.push(await table.getRow(i))
+    const deleted = []
+    for (let step = 0; step < 32; step++) {
+      const i = pick(model.length)
+      const cells = [String(step), ['x', '', '"', '\r', '\na', '\uFEFFz', '猫,犬'][pick(7)]]
+      const op = model.length ? pick(6) : 0
+      if (!op) model.push({ id: table.appendRow(cells), cells })
+      else if (op <= 2) {
+        let id = model[i].id
+        for (let j = 0; j <= op; j++) {
+          const inserted = [...cells, String(j)]
+          id = table.insertBefore(id, inserted)
+          model.splice(i, 0, { id, cells: inserted })
+        }
+        table.deleteRow(id)
+        deleted.push(model.splice(i, 1)[0].id)
+      } else if (op === 3) {
+        table.deleteRow(model[i].id)
+        deleted.push(model.splice(i, 1)[0].id)
+      } else if (op === 4) {
+        table.replaceRow(model[i].id, cells)
+        model[i].cells = cells
+      } else if (deleted.length) {
+        const id = deleted[pick(deleted.length)]
+        assert.throws(() => table.insertBefore(id, cells), /deleted/i)
+        assert.throws(() => table.replaceRow(id, cells), /deleted/i)
+        assert.throws(() => table.deleteRow(id), /deleted/i)
+      }
+      if (model.length) {
+        const k = pick(model.length)
+        assert.deepEqual(await table.getRow(k), model[k], String(run))
+      }
+    }
+    assert.deepEqual(await Array.fromAsync(table.rows()), model, String(run))
+    const saved = openBlob(new Blob([await buffer(table.stream())]), { strict: true })
+    assert.deepEqual(await Array.fromAsync(saved.rows(), r => r.cells), model.map(r => r.cells), String(run))
+    await saved.close()
+    await table.close()
+  }
+})
+
+test('gate concurrent source reads across edits and close in every queue order', async () => {
+  const input = Buffer.from('a\nb\nc\nd')
+  function* orders(keys) {
+    if (!keys) yield ''
+    for (const k of keys)
+      for (const rest of orders(keys.replace(k, ''))) yield k + rest
+  }
+  for (const order of orders('grvs')) {
+    for (const edit of ['none','replace','insert','delete','append']) {
+      for (const close of [false, true]) {
+        const gate = Promise.withResolvers(), blocked = Promise.withResolvers()
+        let holding = false, waiting = 0, closed = false
+        const table = new LazyTable({
+          size: input.length,
+          async read(i,n) {
+            assert.equal(closed, false)
+            if (holding) {
+              if (++waiting === 2) blocked.resolve()
+              await gate.promise
+              waiting--
+            }
+            return input.subarray(i,i+n)
+          },
+          async close() {
+            assert.equal(waiting, 0)
+            closed = true
+          }
+        }, { cacheBytes: 2, strict: true })
+        const { id } = await table.getRow(1)
+        await table.getRow(2)
+        holding = true
+        const iter = table.rows({ start: 1 })
+        const ops = { g: () => table.getRow(1), r: () => iter.next(), v: () => table.validate(), s: () => buffer(table.stream()) }
+        const jobs = {}
+        for (const key of order) jobs[key] = ops[key]()
+        const snapshot = jobs.s
+        await blocked.promise
+        if (edit === 'replace') table.replaceRow(id, ['X'])
+        if (edit === 'insert') table.insertBefore(id, ['X'])
+        if (edit === 'delete') table.deleteRow(id)
+        if (edit === 'append') table.appendRow(['X'])
+        const done = close && table.close()
+        const structural = ['insert','delete','append'].includes(edit)
+        const expected = { replace:'X', insert:'X', delete:'c' }[edit] ?? 'b'
+        const row = structural
+          ? assert.rejects(jobs.r, { name:'Error', message:/positions changed/ })
+          : jobs.r.then(r => assert.deepEqual(r.value.cells, [expected]))
+        gate.resolve()
+        await Promise.all([row, jobs.g.then(r => assert.deepEqual(r.cells, [expected])),
+          jobs.v.then(n => assert.equal(n, 4)), snapshot.then(b => assert.deepEqual(b, input), error => {
+            assert.ok(close)
+            assert.equal(error.constructor, Error)
+            assert.match(error.message, /Closed table/)
+          }), done])
+        if (close) {
+          await assert.rejects(table.getRow(0), /Closed table/)
+          await assert.rejects(table.rows().next(), /Closed table/)
+          await assert.rejects(table.validate(), /Closed table/)
+          assert.throws(() => table.stream(), /Closed table/)
+          assert.throws(() => table.deleteRow(id), /Closed table/)
+        }
+        await table.close()
+      }
+    }
+  }
+})
+
+test('breaking a Node stream leaves concurrent and later snapshots readable', async () => {
+  const bytes = Buffer.from('a\n' + 'b'.repeat(100000))
+  const table = new LazyTable({
+    size: bytes.length, read: async (i,n) => bytes.subarray(i,i+n)
+  }, { cacheBytes: 4096 })
+  const id = table.appendRow(['old'])
+  const saved = buffer(table.stream())
+  const partial = table.stream()
+  for await (const chunk of partial) {
+    assert.ok(chunk.length && chunk.length < bytes.length)
+    table.replaceRow(id, ['new'])
+    break
+  }
+  assert.ok(partial.destroyed)
+  assert.deepEqual(await saved, Buffer.concat([bytes, Buffer.from('\nold')]))
+  assert.deepEqual(await buffer(table.stream()), Buffer.concat([bytes, Buffer.from('\nnew')]))
+  await table.close()
+})

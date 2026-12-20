@@ -103,3 +103,47 @@ test('added IDs and snapshots survive block splits and merges before originals a
     await table.close()
   }
 })
+
+test('File and Blob slice boundaries, strict validation and original bytes', async () => {
+  const huge = '猫'.repeat(350000) + '\n"x'
+  const inputs = [['', []], ['a', ['a']], ['\uFEFF', []]]
+  for (const bom of ['', '\uFEFF']) for (const end of ['', '\n', '\r\n']) {
+    for (const value of ['猫🌱\n"x', huge]) {
+      inputs.push([bom + '"' + value.replaceAll('"','""') + '"\r\nb\nc' + end, [value,'b','c']])
+    }
+    inputs.push([bom + 'a\r\nb\nc\rd' + end, ['a','b','c\rd'], true])
+  }
+  for (const [text, cells, bare] of inputs) {
+    for (const blob of [new Blob([text]), new File([text], 'rows.csv')]) {
+      for (const cacheBytes of text.length > 1000 ? [4096] : [1,2,3,4,5,7]) {
+        const table = openBlob(blob, { cacheBytes, indexBudgetBytes: 120 })
+        if (bare) await assert.rejects(table.validate(), { code:'BARE_CR', rowIndex:2 })
+        else assert.equal(await table.validate(), cells.length)
+        for (let i = cells.length - 1; i >= 0; i--)
+          assert.deepEqual((await table.getRow(i)).cells, [cells[i]])
+        await assert.rejects(table.getRow(cells.length), RangeError)
+        assert.deepEqual(await buffer(table.stream()), Buffer.from(text))
+        await table.close()
+      }
+    }
+  }
+})
+
+test('overlapping browser snapshots survive edits and cancellation', async () => {
+  const table = openBlob(new File(['a\nb\nc'], 'rows.csv'), { cacheBytes: 1 })
+  const { id } = await table.getRow(1)
+  const first = table.stream()
+  const added = table.insertBefore(id, ['x'])
+  const tail = table.appendRow(['y'])
+  const second = table.stream()
+  const reader = table.stream().getReader()
+  assert.equal((await reader.read()).done, false)
+  table.replaceRow(added, ['z'])
+  table.deleteRow(id)
+  table.deleteRow(tail)
+  await reader.cancel()
+  const result = await Promise.all([first, second, table.stream()].map(async s => (await buffer(s)).toString()))
+  assert.deepEqual(result, ['a\nb\nc', 'a\nx\nb\nc\ny', 'a\nz\nc'])
+  assert.deepEqual((await table.getRow(1)).cells, ['z'])
+  await table.close()
+})

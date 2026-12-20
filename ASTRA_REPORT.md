@@ -178,3 +178,15 @@ here and move detail to the history file only when it stops being current.
 
 - stream は変更箇所を通らず、短縮12/24組、組別短縮率中央値+0.93%のため改善に算入せず。
 - validate は先行順別でも両方短縮。±3%を超えたため頭打ち連続0回。ほかの経路への変更なし。
+
+## 第18ラウンド（2026-12-20）バグ監査B
+- 新規バグ0件。R16で修正があったため、今回をゼロ件連続判定の1回目とする。
+- 遅延SourceでgetRow/rows/validate/streamの開始24順×編集5種（なし含む）×close有無＝240通り。
+  位置変更時の再取得・反復停止、置換、元行数、受理済み処理の完了、終了後の拒否を確認。
+- 記録のみ。出力中のcloseで次のreadがError「Closed table」になる場合あり。利用条件は出力完了またはcancel後のclose。
+- seed 1800327、1000ケース×32ステップ。挿入連鎖、削除済みID再使用の拒否、配列モデルと保存後の再読を照合。
+- NodeとWebで並列snapshot、途中cancel後の再出力を確認。
+- Node v24.22.1のFile/Blobで1〜7バイトの複数境界、引用符、CRLF、UTF-8、空、1バイト、BOMのみ、
+  1 MiB超の行、混在改行と末尾改行有無を検証。実ブラウザは未検証。
+- 単独CRは既定でデータ、validateではBARE_CR。仕様どおり。
+- テスト5件追加。npm test全5ファイル成功。実装・API・バージョン変更なし。
