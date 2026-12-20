@@ -8,6 +8,7 @@ export { RowTooLargeError, type Options, type Source, type RowId, type Row, type
 export class LazyTable extends TableCore {
   async save(path: string): Promise<void> {
     const data = this.chunks()
+    if (path.endsWith('/') || path.endsWith(sep)) throw Object.assign(new Error('Expected a file path, got a directory path'), { code: 'EISDIR', path })
     if (!isAbsolute(path)) path = process.cwd() + sep + path
     const dir = await mkdtemp(dirname(path) + sep + '.lazy-csv-')
     const temp = dir + sep + 'output'
