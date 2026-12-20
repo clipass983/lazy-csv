@@ -143,7 +143,7 @@ function renderStats() {
       (rowCount ? "<span>" + s.rows + " <b>" + fmt(rowCount) + "</b>" + s.inclHeader + "</span>" : "");
   } else {
     const ratio = lastStats.normalMs != null
-      ? Math.max(1, Math.round(lastStats.normalMs / Math.max(lastStats.ms, 0.01))) : null;
+      ? Math.max(1, Math.round(lastStats.normalMs / Math.max(lastStats.ms, 0.1))) : null;
     stats.innerHTML = "<span>" + s.cmpLazy + " <b>" + fmtMs(lastStats.ms) + "</b> (" + fmtBytes(lastStats.read) +
       s.ofTotal(blobSize ? (lastStats.read / blobSize * 100).toFixed(3) : "0") + ")</span>" +
       (lastStats.normalMs != null
