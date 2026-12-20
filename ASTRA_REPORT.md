@@ -146,3 +146,17 @@ here and move detail to the history file only when it stops being current.
 - R12〜14の検証経路、探索・本文読取後の位置と置換の再確認、Bare の走査上限とエラー位置を点検。
   正しさ・性能・可読性に修正を要する問題なし。Git履歴がないため過去差分の直接比較は未実施。
 - 報告のみ追記。npm test・速度再計測なし。生成物なし。
+
+## 第16ラウンド（監査A）
+- 新規バグ2件を修正。新規0件の連続回数は0。
+- openCsv がディレクトリでも成功した。既存の stat で EISDIR を返し、例外経路でファイルを閉じる。
+- getter が検証中に配列を縮めると undefined が保存された。開始時の長さで全セルを検証し TypeError で拒否。
+- 回帰・監査テスト5件追加。npm test は5ファイル全成功。test.mjs 単独19件成功。
+- 不正な行・範囲、他表・偽造・削除済みID、二重close、close後の読書き、ENOENTを確認。
+- rows の開始前・途中中断と並行stream、validate の開始前中断を確認。
+- 別途 strict 両設定で68バイト目の読込中にvalidateを中断し、再検証130行と末尾取得に成功。
+- cache 1、索引予算24で上記の要求長1、索引17バイト。4設定の -1/0/1/MAX_SAFE_INTEGER を小入力で確認。
+- 巨大な予算と巨大入力を同時指定した場合の実メモリは未測定。予算はプロセス全体の上限ではない。
+- strict 5コードをBOM込み63～65バイト位置でvalidate/getRow/stream照合。
+- 記録のみ。close後のstatsは参照可能。空範囲は事前abortでも即終了。streamにsignal引数なし。
+- RowTooLargeError はid/bytes/limit、RangeError は型で確認。両者に構文エラー用の位置やcodeは規定なし。

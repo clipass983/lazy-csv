@@ -13,8 +13,10 @@ export class LazyTable extends TableCore {
 export async function openCsv(path: string, options?: Options) {
   const file = await open(path, 'r')
   try {
+    const stat = await file.stat()
+    if (stat.isDirectory()) throw Object.assign(new Error("Expected a file, got a directory"), { code: "EISDIR", path })
     return new LazyTable({
-      size: (await file.stat()).size,
+      size: stat.size,
       async read(offset, length) {
         const buffer = Buffer.allocUnsafe(length)
         const { bytesRead } = await file.read(buffer, 0, length, offset)

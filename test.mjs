@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buffer } from 'node:stream/consumers'
-import { LazyTable } from 'lazy-csv'
+import { LazyTable, openCsv, RowTooLargeError, CsvSyntaxError } from 'lazy-csv'
 const text = async stream => (await buffer(stream)).toString()
 
 function table(s, block=3, stride=4, hot=0) {
@@ -227,6 +227,101 @@ test('strict indexed seeks resume inside quoted UTF-8 and between CR and LF', as
       {strict:true,indexBudgetBytes:48})
     await t.getRow(1)
     assert.deepEqual((await t.getRow(0)).cells,[cell])
+    await t.close()
+  }
+})
+
+test('openCsv rejects directories and missing paths at open time', async () => {
+  await assert.rejects(openCsv('.'), { code: 'EISDIR' })
+  await assert.rejects(openCsv('missing-r16.csv'), { code: 'ENOENT' })
+})
+
+test('invalid cells and row IDs leave edits untouched', async () => {
+  const t = table('a\nb\n'), other = table('a\n')
+  const { id } = await t.getRow(0)
+  const removed = t.appendRow(['x'])
+  t.deleteRow(removed)
+  const deleted = (await t.getRow(1)).id
+  t.deleteRow(deleted)
+  for (const bad of [null, 0, {}, { ...id }, removed, deleted, (await other.getRow(0)).id, other.appendRow(['x'])]) {
+    for (const op of ['replaceRow', 'insertBefore', 'deleteRow'])
+      assert.throws(() => t[op](bad, ['y']), Error)
+  }
+  for (const edit of [c => t.replaceRow(id, c), c => t.insertBefore(id, c), c => t.appendRow(c)]) {
+    const cells = ['a', 42]
+    Object.defineProperty(cells, 0, { get() { this.length = 1; return 'a' } })
+    for (const bad of [cells, [], [2], new Array(2), null, 'abc'])
+      assert.throws(() => edit(bad), TypeError)
+  }
+  assert.equal(await text(t.stream()), 'a\n')
+  await other.close()
+  await t.close()
+})
+
+test('invalid bounds, abort and repeated close', async () => {
+  const t = table('a\nb\n', 1)
+  for (const n of [-1, .1, NaN, Infinity, '1']) {
+    await assert.rejects(t.getRow(n), RangeError)
+    for (const key of ['start', 'end'])
+      await assert.rejects(t.rows({ [key]: n }).next(), RangeError)
+  }
+  await assert.rejects(t.getRow(Number.MAX_SAFE_INTEGER), RangeError)
+  const signal = AbortSignal.abort()
+  await assert.rejects(t.rows({ signal }).next(), { name: 'AbortError' })
+  await assert.rejects(t.validate({ signal }), { name: 'AbortError' })
+  const ac = new AbortController(), it = t.rows({ signal: ac.signal })
+  const { id } = (await it.next()).value
+  const output = text(t.stream())
+  ac.abort()
+  await assert.rejects(it.next(), { name: 'AbortError' })
+  assert.equal(await output, 'a\nb\n')
+  assert.equal(await t.validate(), 2)
+  await Promise.all([t.close(), t.close()])
+  for (const f of [() => t.appendRow(['x']), () => t.replaceRow(id, ['x']), () => t.deleteRow(id),
+    () => t.insertBefore(id, ['x']), () => t.stream()]) assert.throws(f, /Closed/)
+  await assert.rejects(t.getRow(0), /Closed/)
+  await assert.rejects(t.rows().next(), /Closed/)
+  await assert.rejects(t.validate(), /Closed/)
+})
+
+test('tiny and maximum safe budgets on a small source', async () => {
+  const bytes = Buffer.from('a\nb\n'), max = Number.MAX_SAFE_INTEGER
+  const source = { size: 4, async read(p, n) { return bytes.subarray(p, p+n) } }
+  for (const key of ['cacheBytes', 'indexBudgetBytes', 'recentRows', 'maxRowBytes']) {
+    for (const n of [-1, 0, 1, max]) {
+      const make = () => new LazyTable(source, { [key]: n })
+      if (n < 0 || (key === 'cacheBytes' && !n) || (key === 'indexBudgetBytes' && n < 24)
+        || (key === 'recentRows' && n === max)) {
+        assert.throws(make, RangeError)
+        continue
+      }
+      const t = make()
+      assert.ok(t.stats().indexBytes <= 41)
+      if (key === 'maxRowBytes' && n < 2) {
+        await assert.rejects(t.getRow(0), e => {
+          assert.ok(e instanceof RowTooLargeError)
+          assert.equal(e.bytes, 2)
+          assert.equal(e.limit, n)
+          t.replaceRow(e.id, ['ok'])
+          return true
+        })
+        assert.deepEqual((await t.getRow(0)).cells, ['ok'])
+      } else assert.deepEqual((await t.getRow(1)).cells, ['b'])
+      await t.close()
+    }
+  }
+})
+
+test('strict errors across checkpoint 64 with one-byte reads', async () => {
+  for (const [suffix, code, offset] of [['x"', 'BARE_QUOTE', 64], ['\rx', 'BARE_CR', 63],
+    ['""x', 'AFTER_QUOTE', 65], ['"x', 'UNCLOSED_QUOTE', 65], [[0xe2], 'INVALID_UTF8', 64]]) {
+    const bytes = Buffer.concat([Buffer.from('\uFEFF' + 'a'.repeat(59) + '\n'), Buffer.from(suffix)])
+    const t = new LazyTable({ size: bytes.length, async read(p, n) { return bytes.subarray(p, p+n) } },
+      { strict: true, cacheBytes: 1, indexBudgetBytes: 48 })
+    await t.getRow(0)
+    for (const run of [() => t.validate(), () => t.getRow(1), () => text(t.stream())])
+      await assert.rejects(run(), e => e instanceof CsvSyntaxError && e.code === code &&
+        e.rowIndex === 1 && e.byteOffset === offset)
     await t.close()
   }
 })

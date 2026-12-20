@@ -16,6 +16,8 @@ npm run example
 
 ## Node.js の使用例（既定値）
 
+`openCsv` にディレクトリを指定すると `EISDIR` で失敗します。
+
 ```js
 import { openCsv } from 'lazy-csv'
 import { pipeline } from 'node:stream/promises'

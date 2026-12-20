@@ -16,6 +16,8 @@ The prepare script runs `npm run build` for source and Git installs. Keep dev de
 
 ## Node.js example with default settings
 
+`openCsv` rejects directory paths with `EISDIR`.
+
 ```js
 import { openCsv } from 'lazy-csv'
 import { pipeline } from 'node:stream/promises'

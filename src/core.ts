@@ -35,9 +35,10 @@ export class RowTooLargeError extends RangeError {
 }
 
 function copy(cells: readonly string[], strict: boolean) {
-  if (!Array.isArray(cells) || !cells.length) throw TypeError('Expected cells')
-  const values = new Array<string>(cells.length)
-  for (let i = 0; i < cells.length; i++) {
+  const length = Array.isArray(cells) ? cells.length : 0
+  if (!length) throw TypeError("Expected cells")
+  const values = new Array<string>(length)
+  for (let i = 0; i < length; i++) {
     const cell = cells[i]
     if (typeof cell !== 'string') throw TypeError('Expected string cells')
     if (strict && /[\uD800-\uDFFF]/u.test(cell)) throw TypeError('Unpaired surrogate in cell')
