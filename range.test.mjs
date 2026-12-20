@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { runInNewContext } from 'node:vm'
 import { buffer } from 'node:stream/consumers'
-import { LazyTable } from 'lazytable'
-import { openBlob } from 'lazytable/browser'
+import { LazyTable } from 'lazy-csv'
+import { openBlob } from 'lazy-csv/browser'
 
 function table(input, options={}) {
   const b=Buffer.from(input)
@@ -22,7 +22,7 @@ test('accept actual Uint8Array from other realms but reject other views and spoo
 })
 
 test('source row limit protects allocation and supplies an editable original ID',async()=>{
-  const {RowTooLargeError}=await import('lazytable')
+  const {RowTooLargeError}=await import('lazy-csv')
   const huge='\uFEFF"'+('猫\n'.repeat(300000))+'"\r\n'
   const input=huge+'last'
   const t=table(input,{cacheBytes:1024,maxRowBytes:4})
@@ -141,7 +141,7 @@ test('tail replacement by ID survives shifting, deletion and snapshots',async()=
 })
 
 test('Blob range shares the byte limit and oversize error contract',async()=>{
-  const {RowTooLargeError}=await import('lazytable/browser')
+  const {RowTooLargeError}=await import('lazy-csv/browser')
   const t=openBlob(new Blob(['猫\r\nx']),{maxRowBytes:4,cacheBytes:1})
   await assert.rejects(t.rows().next(),e=>e instanceof RowTooLargeError && e.bytes===5)
   assert.deepEqual(await Array.fromAsync(t.rows({start:1,end:5}),r=>r.cells),[['x']])

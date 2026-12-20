@@ -1,4 +1,4 @@
-# LazyTable
+# lazy-csv
 
 [English](README.md)
 
@@ -17,7 +17,7 @@ npm run example
 ## Node.js の使用例（既定値）
 
 ```js
-import { openCsv } from 'lazytable'
+import { openCsv } from 'lazy-csv'
 import { pipeline } from 'node:stream/promises'
 import { createWriteStream } from 'node:fs'
 
@@ -40,10 +40,10 @@ try {
 
 ## ブラウザ用の入口
 
-パッケージのサブパスに対応するバンドラー等で `lazytable/browser` を使います。同期関数 `openBlob` に File または Blob を渡し、出力先には `WritableStream<Uint8Array>` を指定します。
+パッケージのサブパスに対応するバンドラー等で `lazy-csv/browser` を使います。同期関数 `openBlob` に File または Blob を渡し、出力先には `WritableStream<Uint8Array>` を指定します。
 
 ```js
-import { openBlob } from 'lazytable/browser'
+import { openBlob } from 'lazy-csv/browser'
 
 export async function edit(file, destination) {
   const table = openBlob(file, { cacheBytes: 65536 })
@@ -63,7 +63,7 @@ export async function edit(file, destination) {
 両方の入口から `Row`、`RowRange`、`RowTooLargeError` を利用できます。次の例ではヘッダーの後の最大 100 行を検索し、最初の一致で停止します。
 
 ```js
-import { openCsv, RowTooLargeError } from 'lazytable'
+import { openCsv, RowTooLargeError } from 'lazy-csv'
 
 const table = await openCsv('large.csv', { maxRowBytes: 8 * 1024 * 1024 })
 try {
@@ -97,7 +97,7 @@ try {
 両方の入口で `delimiter` と `strict` を指定できます。既定はカンマです。タブ区切りには `'\t'`、セミコロン区切りには `';'` を使います。タブ、または空白からチルダまでの印字可能な ASCII 文字のうち二重引用符を除く 1 文字を指定します。索引、取得、編集したセルの出力には同じ区切り文字を使います。ファイル名からの自動判定は行いません。
 
 ```js
-import { openCsv, CsvSyntaxError } from 'lazytable'
+import { openCsv, CsvSyntaxError } from 'lazy-csv'
 
 const table = await openCsv('data.tsv', { delimiter: '\t', strict: true })
 try {

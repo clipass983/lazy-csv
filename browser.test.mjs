@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import { buffer } from 'node:stream/consumers'
-import { openBlob, BlobSource, LazyTable } from 'lazytable/browser'
-import { LazyTable as NodeTable } from 'lazytable'
+import { openBlob, BlobSource, LazyTable } from 'lazy-csv/browser'
+import { LazyTable as NodeTable } from 'lazy-csv'
 
 const bytes = async stream => new Uint8Array(await new Response(stream).arrayBuffer())
 const encode = s => new TextEncoder().encode(s)

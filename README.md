@@ -1,4 +1,4 @@
-# LazyTable
+# lazy-csv
 
 [日本語](README.ja.md)
 
@@ -17,7 +17,7 @@ The prepare script runs `npm run build` for source and Git installs. Keep dev de
 ## Node.js example with default settings
 
 ```js
-import { openCsv } from 'lazytable'
+import { openCsv } from 'lazy-csv'
 import { pipeline } from 'node:stream/promises'
 import { createWriteStream } from 'node:fs'
 
@@ -40,10 +40,10 @@ try {
 
 ## Browser entry point
 
-Use `lazytable/browser` with a tool that resolves package subpaths. The synchronous `openBlob` accepts a File or Blob. Pass a `WritableStream<Uint8Array>` as the destination.
+Use `lazy-csv/browser` with a tool that resolves package subpaths. The synchronous `openBlob` accepts a File or Blob. Pass a `WritableStream<Uint8Array>` as the destination.
 
 ```js
-import { openBlob } from 'lazytable/browser'
+import { openBlob } from 'lazy-csv/browser'
 
 export async function edit(file, destination) {
   const table = openBlob(file, { cacheBytes: 65536 })
@@ -63,7 +63,7 @@ export async function edit(file, destination) {
 Both entry points export `Row`, `RowRange` and `RowTooLargeError`. This example searches up to 100 rows after the header and stops at the first match.
 
 ```js
-import { openCsv, RowTooLargeError } from 'lazytable'
+import { openCsv, RowTooLargeError } from 'lazy-csv'
 
 const table = await openCsv('large.csv', { maxRowBytes: 8 * 1024 * 1024 })
 try {
@@ -97,7 +97,7 @@ try {
 Both entry points accept `delimiter` and `strict`. The default delimiter is a comma. Use `'\t'` for tab-separated data or `';'` for a semicolon. A delimiter must be one tab or one printable ASCII character (space through tilde) other than a double quote. The same delimiter applies to indexing, reading and writing edited cells. No delimiter is inferred from the file name.
 
 ```js
-import { openCsv, CsvSyntaxError } from 'lazytable'
+import { openCsv, CsvSyntaxError } from 'lazy-csv'
 
 const table = await openCsv('data.tsv', { delimiter: '\t', strict: true })
 try {

@@ -2,7 +2,7 @@ import { mkdtemp, open, rm } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 import assert from 'node:assert/strict'
 
-const { LazyTable, openCsv } = await import(process.argv[2] ? pathToFileURL(process.argv[2]) : 'lazytable')
+const { LazyTable, openCsv } = await import(process.argv[2] ? pathToFileURL(process.argv[2]) : 'lazy-csv')
 const now = () => performance.now()
 function report(label,start,t,prev=0) {
   console.log(label, (now()-start).toFixed(2),'ms', t.stats().bytesRead-prev,'bytes',process.resourceUsage().maxRSS,'KiB peak')

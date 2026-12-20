@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 
-const { openCsv, LazyTable } = await import(process.argv[2] ? pathToFileURL(process.argv[2]) : 'lazytable')
+const { openCsv, LazyTable } = await import(process.argv[2] ? pathToFileURL(process.argv[2]) : 'lazy-csv')
 const now = () => performance.now()
 const peak = () => process.resourceUsage().maxRSS
 const empty = () => new LazyTable({ size:0, read:async()=>assert.fail() })

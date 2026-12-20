@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { LazyTable } from 'lazytable'
+import { LazyTable } from 'lazy-csv'
 import { Reader } from './dist/source.js'
 import { Locator } from './dist/csv.js'
 import { pathToFileURL } from 'node:url'

@@ -1,6 +1,6 @@
 import { mkdtempSync, openSync, writeSync, closeSync, rmSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { openCsv } from 'lazytable'
+import { openCsv } from 'lazy-csv'
 import assert from 'node:assert/strict'
 const now = () => performance.now()
 const [file, mode, slots] = process.argv.slice(2)

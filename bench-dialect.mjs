@@ -23,7 +23,7 @@ if (!file) {
     }
   } finally {await rm(dir,{recursive:true,force:true})}
 } else {
-  const {openCsv}=await import(mode==='baseline'?pathToFileURL(baseline):'lazytable')
+  const {openCsv}=await import(mode==='baseline'?pathToFileURL(baseline):'lazy-csv')
   const now=()=>performance.now()
   const begin=now()
   const t=await openCsv(file,mode==='baseline'||mode==='default'?{}:{strict:true})

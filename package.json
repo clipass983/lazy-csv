@@ -1,5 +1,5 @@
 {
-  "name": "lazytable",
+  "name": "lazy-csv",
   "version": "0.1.0",
   "description": "Partially read and edit huge CSV/TSV files with small memory: byte-range reads, a resumable index, diff edits, and streaming output for Node.js and browsers.",
   "keywords": [
@@ -47,5 +47,13 @@
     "@types/node": "26.6.5",
     "typescript": "5.6.3"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "homepage": "https://github.com/clipass983/lazy-csv#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/clipass983/lazy-csv.git"
+  },
+  "bugs": {
+    "url": "https://github.com/clipass983/lazy-csv/issues"
+  }
 }

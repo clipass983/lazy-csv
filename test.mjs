@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buffer } from 'node:stream/consumers'
-import { LazyTable } from 'lazytable'
+import { LazyTable } from 'lazy-csv'
 const text = async stream => (await buffer(stream)).toString()
 
 function table(s, block=3, stride=4, hot=0) {

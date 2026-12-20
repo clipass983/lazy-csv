@@ -1,7 +1,7 @@
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { pipeline } from 'node:stream/promises'
-import { openCsv } from 'lazytable'
+import { openCsv } from 'lazy-csv'
 
 const dir = await mkdtemp(tmpdir() + '/example-')
 try {

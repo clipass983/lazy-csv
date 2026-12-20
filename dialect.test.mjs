@@ -4,8 +4,8 @@ import { buffer } from 'node:stream/consumers'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LazyTable, CsvSyntaxError, openCsv, RowTooLargeError } from 'lazytable'
-import { openBlob, CsvSyntaxError as WebError } from 'lazytable/browser'
+import { LazyTable, CsvSyntaxError, openCsv, RowTooLargeError } from 'lazy-csv'
+import { openBlob, CsvSyntaxError as WebError } from 'lazy-csv/browser'
 
 function source(input, options={}) {
   const bytes=Buffer.from(input)
