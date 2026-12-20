@@ -366,3 +366,19 @@ test('word scans preserve field starts, record boundaries and strict error offse
     await strict.close()
   }
 })
+
+test('first insertions stay local to their replacement groups and tables', async () => {
+  const a = table('a\nb\n'), b = table('c\n')
+  const first = (await a.getRow(0)).id, second = (await a.getRow(1)).id
+  a.replaceRow(first, ['A'])
+  a.replaceRow(second, ['B'])
+  b.replaceRow((await b.getRow(0)).id, ['C'])
+  const x = a.insertBefore(first, ['x'])
+  a.insertBefore(second, ['y'])
+  assert.equal(await text(a.stream()), 'x\nA\ny\nB\n')
+  a.deleteRow(x)
+  assert.equal(await text(a.stream()), 'A\ny\nB\n')
+  assert.equal(await text(b.stream()), 'C\n')
+  await a.close()
+  await b.close()
+})

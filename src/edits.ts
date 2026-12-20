@@ -77,6 +77,9 @@ class AddedRows {
   }
 }
 
+// Replacement and deletion groups share this empty list until their first insertion.
+const emptyRows = new AddedRows()
+
 // Only structural edits participate in this AVL tree. Each subtree stores
 // its net change in row count, relative to immutable original row numbers.
 type Shift = { group: Group; left?: Shift; right?: Shift; height: number; delta: number }
@@ -164,7 +167,7 @@ export class Edits {
     if (!this.issued.has(id)) throw Error('Unknown row')
     let g = this.groups.get(id.start)
     if (!g) {
-      g = { span: id, before: new AddedRows() }
+      g = { span: id, before: emptyRows }
       this.groups.set(id.start, g)
     }
     if (g.replacement === null) throw Error('Deleted row')
@@ -180,6 +183,7 @@ export class Edits {
   insert(anchor: RowId | undefined, cells: string[]) {
     const target = anchor && 'added' in anchor ? this.entry(anchor) : undefined
     const group = anchor && !('added' in anchor) ? this.original(anchor) : target?.group
+    if (group?.before === emptyRows) group.before = new AddedRows()
     const list = group?.before ?? this.tail
     const id = Object.freeze({ added: ++this.serial })
     this.added.set(id, list.insert(id, cells, group, target))
