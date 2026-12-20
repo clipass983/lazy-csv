@@ -220,7 +220,7 @@ export class TableCore {
           cursor = span.start
         }
         if (before.length || replacement) empty = false
-        const eol = await ending(span.end)
+        const eol = before.length || replacement ? await ending(span.end) : ''
         for (const cells of before) {
           pending += dialect.encode(cells) + (eol || '\n')
           if (pending.length >= 65536) {

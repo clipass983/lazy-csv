@@ -1,7 +1,7 @@
 // Every parser state is the base offset of a 256-entry byte transition row.
 // A checkpoint can therefore preserve CSV, CRLF and UTF-8 state in one number.
 export const Field = 0, Bare = 256
-const Quoted = 512, Closing = 768, AfterCR = 1024
+export const Quoted = 512, Closing = 768, AfterCR = 1024
 const BareUtf8 = 1280, QuotedUtf8 = BareUtf8 + 7 * 256
 export const Record = 8192
 const BadQuote = Record + 1, BadSuffix = Record + 2, BadCR = Record + 3, BadUtf8 = Record + 4

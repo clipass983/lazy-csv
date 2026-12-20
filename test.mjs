@@ -325,3 +325,26 @@ test('strict errors across checkpoint 64 with one-byte reads', async () => {
     await t.close()
   }
 })
+
+test('quoted runs resume across checkpoints and decode escaped quotes after a seek', async () => {
+  const field = 'a'.repeat(62) + '"\n京' + 'b'.repeat(130) + '"'
+  const bytes = Buffer.from('0\n"' + field.replaceAll('"', '""') + '",tail\r\n2\n')
+  const t = new LazyTable({
+    size: bytes.length,
+    async read(p,n) { return bytes.subarray(p,p+n) }
+  }, { strict: true, cacheBytes: 65 })
+  assert.equal(await t.validate(), 3)
+  assert.deepEqual((await t.getRow(1)).cells, [field, 'tail'])
+  await t.close()
+})
+
+test('deletions only need the original line ending when inserting before them', async () => {
+  const t = table('a\r\nb\r\nc\r\nd')
+  const ids = []
+  for (let i = 0; i < 4; i++) ids.push((await t.getRow(i)).id)
+  t.insertBefore(ids[1], ['new'])
+  for (const i of [0, 1, 3]) t.deleteRow(ids[i])
+  t.appendRow(['last'])
+  assert.equal(await text(t.stream()), 'new\r\nc\r\nlast')
+  await t.close()
+})

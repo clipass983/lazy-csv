@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Speed up scans and decoding of quoted fields and skip line-ending reads for deletions without insertions.
 - Expand regression coverage for concurrent reads and close, edit histories, stream snapshots and cancellation, and File/Blob slice boundaries.
 - Speed up validation by consuming the transition out of an unquoted field in the scan loop.
 - Reject directory paths in openCsv with EISDIR and prevent missing cells when an array shrinks during validation.

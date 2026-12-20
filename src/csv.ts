@@ -1,4 +1,4 @@
-import { Dialect, Bare, Field, Record, checkEnd, invalid } from './dialect.js'
+import { Dialect, Bare, Quoted, Field, Record, checkEnd, invalid } from './dialect.js'
 import { Reader } from './source.js'
 
 export interface Span { index: number; start: number; end: number }
@@ -148,12 +148,13 @@ export class Locator {
         const limit = Math.min(data.length, next - base)
         while (i < limit) {
           state = transitions[state + data[i++]]
-          // Consecutive Bare self-loops need no dependency on the previous
+          // Consecutive Bare or Quoted self-loops need no dependency on the previous
           // lookup. Keep the dialect table authoritative, even for UTF-8.
-          if (state === Bare) {
+          if (state === Bare || state === Quoted) {
+            const loop = state
             while (i < limit) {
-              state = transitions[Bare + data[i++]]
-              if (state !== Bare) break
+              state = transitions[loop + data[i++]]
+              if (state !== loop) break
             }
           }
           if (state >= Record) {
@@ -200,9 +201,11 @@ export function parse(text: string, delimiter: string) {
     let value = ''
     if (text[i] === '"') {
       let begin = ++i
-      while (i < text.length) {
-        if (text[i++] !== '"') continue
-        value += text.slice(begin, i-1)
+      for (;;) {
+        const quote = text.indexOf('"', i)
+        if (quote < 0) throw SyntaxError('Unclosed quoted field')
+        value += text.slice(begin, quote)
+        i = quote + 1
         if (text[i] !== '"') break
         value += '"'
         begin = ++i
