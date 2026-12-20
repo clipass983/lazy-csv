@@ -232,15 +232,20 @@ export function parse(text: string, delimiter: string) {
   for (;;) {
     let value = ''
     if (text[i] === '"') {
-      let begin = ++i
+      ++i
       for (;;) {
         const quote = text.indexOf('"', i)
         if (quote < 0) throw SyntaxError('Unclosed quoted field')
-        value += text.slice(begin, quote)
+        value += text.slice(i, quote)
         i = quote + 1
         if (text[i] !== '"') break
         value += '"'
-        begin = ++i
+        ++i
+      }
+      if (text[i] === delimiter) {
+        cells.push(value)
+        i++
+        continue
       }
     }
     // Preserve bare quotes and any suffix after a closing quote verbatim.

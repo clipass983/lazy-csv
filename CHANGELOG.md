@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Speed up decoding of quoted CSV fields followed immediately by a delimiter.
 - Keep reads small when decoding short indexed rows that cross a 4 KiB cache boundary.
 - Speed up edited CSV streams by reusing a single read for most line endings and encoding cells without an intermediate array.
 - Speed up bulk replacements by allocating per-row insertion lists only on first insertion.
