@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Speed up insertion and deletion within large groups of added rows, including appended rows.
+- Clarify shared TypeScript exports and direct replacement by added row ID.
 - Reduce fixed checkpoint storage from 24 to 17 bytes while preserving the budget calculation and seek stride.
 - Speed up index construction for long unquoted fields in both parsing modes.
 

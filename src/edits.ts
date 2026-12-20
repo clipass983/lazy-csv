@@ -1,8 +1,82 @@
 import type { Span } from './csv.js'
 
 export type RowId = Readonly<Span> | Readonly<{ added: number }>
-type Added = { id: RowId; cells: string[]; group: Group | undefined }
-type Group = { span: Span; before: Added[]; replacement?: string[] | null }
+type Added = { id: RowId; cells: string[]; group: Group | undefined; block: Block }
+type Group = { span: Span; before: AddedRows; replacement?: string[] | null }
+// IDs point straight to a block. Keep splices local and adjust only block
+// offsets after it, so positional reads never need a full rebuild.
+type Block = { start: number; rows: Added[] }
+const capacity = 256
+
+class AddedRows {
+  private blocks: Block[] = []
+  length = 0
+
+  at(index: number): Added | undefined {
+    if (index < 0 || index >= this.length) return undefined
+    let lo = 0, hi = this.blocks.length
+    while (lo + 1 < hi) {
+      const mid = Math.floor((lo + hi) / 2)
+      if (this.blocks[mid].start <= index) lo = mid
+      else hi = mid
+    }
+    const block = this.blocks[lo]
+    return block.rows[index - block.start]
+  }
+
+  insert(id: RowId, cells: string[], group?: Group, target?: Added): Added {
+    let block = target?.block ?? this.blocks[this.blocks.length - 1]
+    if (!block || (!target && block.rows.length === capacity)) {
+      block = { start: this.length, rows: [] }
+      this.blocks.push(block)
+    }
+    const entry = { id, cells, group, block }
+    if (!target) block.rows.push(entry)
+    else {
+      block.rows.splice(block.rows.indexOf(target), 0, entry)
+      const next = this.blocks.indexOf(block) + 1
+      for (let i = next; i < this.blocks.length; i++) this.blocks[i].start++
+      if (block.rows.length > capacity) {
+        const rows = block.rows.splice(capacity / 2)
+        const split = { start: block.start + block.rows.length, rows }
+        for (const row of rows) row.block = split
+        this.blocks.splice(next, 0, split)
+      }
+    }
+    this.length++
+    return entry
+  }
+
+  remove(entry: Added) {
+    const block = entry.block
+    const index = this.blocks.indexOf(block)
+    block.rows.splice(block.rows.indexOf(entry), 1)
+    this.length--
+    for (let i = index + 1; i < this.blocks.length; i++) this.blocks[i].start--
+    if (!block.rows.length) {
+      this.blocks.splice(index, 1)
+      return
+    }
+    // Merge adjacent small blocks to bound fragmentation under churn.
+    const left = this.blocks[index - 1]
+    const first = left && left.rows.length + block.rows.length <= capacity ? index - 1 : index
+    const a = this.blocks[first], b = this.blocks[first + 1]
+    if (b && a.rows.length + b.rows.length <= capacity) {
+      for (const row of b.rows) {
+        row.block = a
+        a.rows.push(row)
+      }
+      this.blocks.splice(first + 1, 1)
+    }
+  }
+
+  snapshot() {
+    const result: string[][] = []
+    for (const block of this.blocks) for (const row of block.rows) result.push(row.cells)
+    return result
+  }
+}
+
 // Only structural edits participate in this AVL tree. Each subtree stores
 // its net change in row count, relative to immutable original row numbers.
 type Shift = { group: Group; left?: Shift; right?: Shift; height: number; delta: number }
@@ -52,9 +126,7 @@ function adjust(node: Shift | undefined, group: Group): Shift {
 export class Edits {
   private issued = new WeakSet<RowId>()
   private groups = new Map<number, Group>()
-  private tail: Added[] = []
-  // Keep the entry itself stable across splices. Only structural changes
-  // need to locate it in its group (or the tail for appended rows).
+  private tail = new AddedRows()
   private added = new Map<RowId, Added>()
   private serial = 0
   private shifts?: Shift
@@ -76,7 +148,7 @@ export class Edits {
       if (n < offset) {
         node = left
       } else {
-        if (n - offset < group.before.length) return group.before[n - offset]
+        if (n - offset < group.before.length) return group.before.at(n - offset)!
         n -= (left?.delta ?? 0) + group.before.length - Number(group.replacement === null)
         node = right
       }
@@ -85,7 +157,7 @@ export class Edits {
   }
 
   appended(index: number) {
-    return this.tail[index]
+    return this.tail.at(index)
   }
 
   replacement(span: Span) {
@@ -96,7 +168,7 @@ export class Edits {
     if (!this.issued.has(id)) throw Error('Unknown row')
     let g = this.groups.get(id.start)
     if (!g) {
-      g = { span: id, before: [] }
+      g = { span: id, before: new AddedRows() }
       this.groups.set(id.start, g)
     }
     if (g.replacement === null) throw Error('Deleted row')
@@ -113,11 +185,8 @@ export class Edits {
     const target = anchor && 'added' in anchor ? this.entry(anchor) : undefined
     const group = anchor && !('added' in anchor) ? this.original(anchor) : target?.group
     const list = group?.before ?? this.tail
-    const position = target ? list.indexOf(target) : list.length
     const id = Object.freeze({ added: ++this.serial })
-    const entry = { id, cells, group }
-    if (position === list.length) list.push(entry)
-    else list.splice(position, 0, entry)
+    const entry = list.insert(id, cells, group, target)
     this.added.set(id, entry)
     if (group) this.shifts = adjust(this.shifts, group)
     return id
@@ -132,7 +201,7 @@ export class Edits {
       }
       const { group } = entry
       const list = group?.before ?? this.tail
-      list.splice(list.indexOf(entry), 1)
+      list.remove(entry)
       this.added.delete(id)
       if (group) this.shifts = adjust(this.shifts, group)
     } else {
@@ -144,8 +213,8 @@ export class Edits {
 
   snapshot() {
     return {
-      groups: this.ordered().map(g => ({ ...g, before: g.before.map(a => a.cells) })),
-      tail: this.tail.map(a => a.cells)
+      groups: this.ordered().map(g => ({ ...g, before: g.before.snapshot() })),
+      tail: this.tail.snapshot()
     }
   }
 }

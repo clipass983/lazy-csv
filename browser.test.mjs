@@ -64,3 +64,42 @@ test('web stream errors and empty Blob append',async()=>{
   assert.deepEqual(parts,[encode('東京')])
   await e.close()
 })
+
+test('added IDs and snapshots survive block splits and merges before originals and at EOF', async () => {
+  for (const tail of [false, true]) {
+    const table = openBlob(new Blob(['original']))
+    const original = await table.getRow(0)
+    const rows = Array.from({ length: 600 }, (_, i) => {
+      const cells = [String(i)]
+      return { id: tail ? table.appendRow(cells) : table.insertBefore(original.id, cells), cells }
+    })
+    const anchor = rows[260]
+    for (let i = 0; i < 400; i++) {
+      const cells = ['extra' + i]
+      rows.splice(260 + i, 0, { id: table.insertBefore(anchor.id, cells), cells })
+    }
+    const visible = () => tail ? [original, ...rows] : [...rows, original]
+    const output = () => visible().map(row => row.cells[0]).join('\n')
+    const expected = output()
+    const snapshot = table.stream()
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (i % 4 && rows[i] !== anchor) table.deleteRow(rows.splice(i, 1)[0].id)
+    }
+    anchor.cells = ['changed']
+    table.replaceRow(anchor.id, anchor.cells)
+    const id = table.insertBefore(anchor.id, ['new'])
+    rows.splice(rows.indexOf(anchor), 0, { id, cells: ['new'] })
+    for (const [i, row] of visible().entries()) {
+      const actual = await table.getRow(i)
+      assert.deepEqual(actual.cells, row.cells)
+      if (row !== original) assert.equal(actual.id, row.id)
+    }
+    assert.equal(await new Response(snapshot).text(), expected)
+    assert.equal(await new Response(table.stream()).text(), output())
+    for (const row of rows) table.deleteRow(row.id)
+    assert.throws(() => table.insertBefore(id, ['stale']), /deleted/)
+    assert.deepEqual(await table.getRow(0), original)
+    await assert.rejects(table.getRow(1), RangeError)
+    await table.close()
+  }
+})

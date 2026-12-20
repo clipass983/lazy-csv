@@ -60,7 +60,7 @@ export async function edit(file, destination) {
 
 ## Read a range and cap source row size
 
-Both entry points export `Row`, `RowRange` and `RowTooLargeError`. This example searches up to 100 rows after the header and stops at the first match.
+Both entry points export the types `Options`, `Source`, `RowId`, `Row`, `RowRange`, `CsvErrorCode` and the error classes `RowTooLargeError` and `CsvSyntaxError`. This example searches up to 100 rows after the header and stops at the first match.
 
 ```js
 import { openCsv, RowTooLargeError } from 'lazy-csv'
@@ -121,7 +121,7 @@ try {
 ## Resources and limits
 
 - `indexBudgetBytes` is a ceiling. Reserve at least one 24-byte fixed checkpoint plus 24 bytes per requested recent row. Each fixed checkpoint uses 17 bytes of array storage within its 24-byte budget. Checkpoints are at least 64 bytes apart. Recent entries are capped by file size in bytes. `stats()` reports actual index array bytes, bytes read, bytes scanned and original rows indexed. One block of at most `cacheBytes` is cached. Short indexed seeks use blocks of at most 4 KiB.
-- Individual rows, edit history retained for output, snapshots and temporary buffers need additional memory. An AVL tree tracks structural edits. Replacing an appended row uses a direct ID lookup. Inserting or deleting inside a group and replacing an insertion before an original row can take linear time. A single huge row can exceed array or string limits. No persistent index or concurrent input changes.
+- Individual rows, edit history retained for output, snapshots and temporary buffers need additional memory. An AVL tree tracks structural edits. Replacement looks up inserted and appended rows directly by ID. Each group stores added rows in blocks of up to 256. Interior insertions and deletions move rows locally and update subsequent block offsets. A single huge row can exceed array or string limits. No persistent index or concurrent input changes.
 - For custom input use `new LazyTable(source, options)`. Source supplies a safe integer `size`, async `read(offset, length)` returning up to length bytes as Uint8Array, and optional async `close()`. Short reads are retried. Zero bytes before EOF raise an error. Concurrent use requires independent positional reads.
 
 ## Benchmarks in the repository
