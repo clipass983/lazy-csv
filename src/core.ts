@@ -150,7 +150,13 @@ export class TableCore {
         if (changed) return { id, cells: [...changed] }
         const bytes = span.end - span.start
         if (bytes > this.maxRowBytes) throw new RowTooLargeError(id, bytes, this.maxRowBytes)
-        const data = await this.reader.row(span.start, span.end, signal)
+        let data
+        try {
+          data = await this.reader.row(span.start, span.end, signal)
+        } catch (error) {
+          if (revision !== this.revision && this.edits.resolve(n) !== target) continue
+          throw error
+        }
         if (revision !== this.revision && this.edits.resolve(n) !== target) continue
         // Replacements do not increment the position revision.
         const replacement = this.edits.replacement(span)

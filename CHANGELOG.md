@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1
+- Re-resolve row positions when an edit lands during a failing row read, matching the strict-lookup behavior.
+
 ## 0.2.0
 - Re-resolve row positions when an edit lands during a failing strict lookup, instead of returning the old row's syntax error.
 - Add Node.js `withCsv(path, fn, options?)` for automatic close and `table.save(path)` for publishing complete snapshots to new files via hard links.

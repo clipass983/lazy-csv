@@ -217,6 +217,18 @@ test('edit during a failing strict lookup re-resolves the row position',async()=
   await t.close()
 })
 
+test('edit during a failing row read re-resolves the row position',async()=>{
+  let id,fail=false
+  const t=new LazyTable({size:2,async read(i){
+    if(fail){fail=false;t.insertBefore(id,['new']);throw Error('old read')}
+    return Uint8Array.of([97,10][i])
+  }},{cacheBytes:1,recentRows:1})
+  id=(await t.getRow(0)).id
+  fail=true
+  assert.deepEqual((await t.getRow(0)).cells,['new'])
+  await t.close()
+})
+
 test('strict preflight counts original records, reuses the index and ignores edits',async()=>{
   const input='\uFEFFa;b\r\n"'+('abc\n'.repeat(10000))+'";t\r\nlast;'
   const t=source(input,{delimiter:';',cacheBytes:50,indexBudgetBytes:120,maxRowBytes:12})
