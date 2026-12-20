@@ -45,8 +45,7 @@
 - Browser entry point (`lazy-csv/browser`) with Blob/File input and a Web
   ReadableStream output; the core has no Node or Buffer dependency.
 - Verified on a generated 10 GiB CSV: first-row edit after reading 64 KiB,
-  full index build and edited full-stream consumption measured in
-  docs/astra-report-history.md.
+  full index build and edited full-stream consumption measured.
 - Added lazy `rows({ start, end, signal })` iteration over visible rows, with
   exclusive end bounds, cooperative cancellation and detection of structural edits.
 - Added `maxRowBytes` and `RowTooLargeError` to prevent decoding oversized
