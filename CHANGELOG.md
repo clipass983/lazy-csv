@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Check strict UTF-8 runs across index checkpoints against single-byte reads, including exact error positions.
 - Speed up strict UTF-8 validation of consecutive three-byte characters, including Japanese text.
 - Cover ASCII delimiters before quoted newlines at word and index boundaries in both parsing modes.
 - Speed up indexing and validation by scanning runs of unquoted ASCII four bytes at a time.

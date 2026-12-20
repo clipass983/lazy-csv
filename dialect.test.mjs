@@ -445,3 +445,39 @@ test('strict UTF-8 runs resume in bare and quoted fields and retain exact error 
     }
   }
 })
+
+test('strict UTF-8 runs match single-byte reads across index checkpoints', async () => {
+  for (const quote of ['', '"']) {
+    for (const offset of [2046, 2047, 2060]) {
+      const field = 'a'.repeat(offset - 2 - quote.length - 30) + '日'.repeat(10)
+      const prefix = Buffer.from('h\n' + quote + field)
+      for (const [hex, bad] of [
+        ['e0a080'], ['ed9fbf'], ['f0908080'], ['f48fbfbf'],
+        ['e09fbf', 1], ['eda080', 1], ['f08fbfbf', 1], ['f4908080', 1],
+        ['e18080ec2280', 4], ['ec8080e1800a', 5]
+      ]) {
+        const sequence = Buffer.from(hex, 'hex')
+        const bytes = Buffer.alloc(8192, 97)
+        bytes.set(prefix)
+        bytes.set(sequence, offset)
+        bytes.write(quote + '\n', offset + sequence.length)
+        const fast = new LazyTable({
+          size: bytes.length,
+          async read(p, n) { return bytes.subarray(p, p + n) }
+        }, { strict: true, indexBudgetBytes: 96 })
+        assert.equal(fast.stats().stride, 2048)
+        for (const table of [fast, source(bytes, { cacheBytes: 1 })]) {
+          if (bad !== undefined) {
+            await assert.rejects(table.validate(), fails('INVALID_UTF8', 1, offset + bad))
+          } else {
+            assert.equal(await table.validate(), 3)
+            assert.deepEqual((await table.getRow(1)).cells, [field + sequence.toString()])
+            assert.equal((await table.getRow(2)).cells[0].length,
+              bytes.length - offset - sequence.length - quote.length - 1)
+          }
+          await table.close()
+        }
+      }
+    }
+  }
+})
