@@ -147,3 +147,23 @@ test('Blob range shares the byte limit and oversize error contract',async()=>{
   assert.deepEqual(await Array.fromAsync(t.rows({start:1,end:5}),r=>r.cells),[['x']])
   await t.close()
 })
+
+for (const [action, expected] of [['deleteRow','def'], ['insertBefore','new'], ['replaceRow','new']]) {
+  test(`getRow observes ${action} during the body read after a cached seek`,async()=>{
+    const bytes=Buffer.from('abc\ndef\n')
+    let edit
+    const t=new LazyTable({size:bytes.length,async read(p,n){
+      if(p===1 && edit) {
+        edit()
+        edit=undefined
+      }
+      return bytes.subarray(p,p+n)
+    }},{cacheBytes:1,recentRows:2})
+    const {id}=await t.getRow(0)
+    edit=()=>action==='deleteRow' ? t.deleteRow(id) : t[action](id,['new'])
+    const row=await t.getRow(0)
+    assert.deepEqual(row.cells,[expected])
+    assert.deepEqual(row,await t.getRow(0))
+    await t.close()
+  })
+}

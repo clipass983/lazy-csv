@@ -1,6 +1,6 @@
 import { Dialect } from './dialect.js'
 import { Reader, type Source } from './source.js'
-import { Locator, parse, type Span } from './csv.js'
+import { Locator, parse } from './csv.js'
 import { Edits, type RowId } from './edits.js'
 export type { RowId, Source }
 
@@ -124,33 +124,32 @@ export class TableCore {
     return this.enqueue(async () => {
       signal?.throwIfAborted()
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid row')
-      // A seek can yield to synchronous edits. Match its original index to
-      // the current position before consulting replacements or the tail.
-      let target = this.edits.resolve(n)
-      let span: Span | undefined
+      // Both locating a span and reading its bytes can yield to edits.
       for (;;) {
+        const target = this.edits.resolve(n)
         if (typeof target !== 'number') return { id: target.id, cells: [...target.cells] }
         const revision = this.revision
-        span = await this.locator.find(target, signal)
+        const span = await this.locator.find(target, signal)
         signal?.throwIfAborted()
-        if (revision === this.revision) break
-        const current = this.edits.resolve(n)
-        if (current === target) break
-        target = current
+        if (revision !== this.revision && this.edits.resolve(n) !== target) continue
+        if (!span) {
+          const row = this.edits.appended(target - this.locator.stats().indexedRows)
+          if (!row) return undefined
+          return { id: row.id, cells: [...row.cells] }
+        }
+        const id = this.edits.issue(span)
+        const changed = this.edits.replacement(span)
+        if (changed) return { id, cells: [...changed] }
+        const bytes = span.end - span.start
+        if (bytes > this.maxRowBytes) throw new RowTooLargeError(id, bytes, this.maxRowBytes)
+        const data = await this.reader.row(span.start, span.end, signal)
+        if (revision !== this.revision && this.edits.resolve(n) !== target) continue
+        // Replacements do not increment the position revision.
+        const replacement = this.edits.replacement(span)
+        if (replacement) return { id, cells: [...replacement] }
+        const text = decoder.decode(data).replace(/\r?\n$/, '')
+        return { id, cells: parse(span.start ? text : text.replace(/^\uFEFF/, ''), this.dialect.delimiter) }
       }
-      if (!span) {
-        const row = this.edits.appended(target - this.locator.stats().indexedRows)
-        if (!row) return undefined
-        return { id: row.id, cells: [...row.cells] }
-      }
-      const id = this.edits.issue(span)
-      const changed = this.edits.replacement(span)
-      if (changed) return { id, cells: [...changed] }
-      const bytes = span.end - span.start
-      if (bytes > this.maxRowBytes) throw new RowTooLargeError(id, bytes, this.maxRowBytes)
-      const data = await this.reader.row(span.start, span.end, signal)
-      const text = decoder.decode(data).replace(/\r?\n$/, '')
-      return { id, cells: parse(span.start ? text : text.replace(/^\uFEFF/, ''), this.dialect.delimiter) }
     })
   }
 
