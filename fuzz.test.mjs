@@ -351,3 +351,92 @@ test('indexed short row crossing a 4 KiB boundary keeps continuation reads compa
   assert.ok(t.stats().bytesRead-before<=3*4096)
   await t.close()
 })
+
+for (const [kind, token, code] of [
+  ['quoted newline', 'x\ny', 'INVALID_UTF8'],
+  ['escaped quote', '""', 'AFTER_QUOTE'],
+  ['four-byte UTF-8', '😀', 'INVALID_UTF8']
+]) {
+  test(`strict queue recovery inside ${kind} across the first checkpoint`, {timeout:15000}, async () => {
+    const pick = random(0x37c5a + token.length)
+    for (const at of [63,64,65]) for (const shift of [-1,0,1])
+    for (const bad of [false,true]) for (const fail of [false,true])
+    for (const abort of [false,true]) {
+      const label = JSON.stringify({kind,at,shift,bad,fail,abort})
+      const data = Buffer.from('a\nb\n"' + 'p'.repeat(at-6) + token + 'z",c\r\nd\ne\nf\n')
+      if (bad) data[at] = code === 'AFTER_QUOTE' ? 120 : 255
+      const gate = Promise.withResolvers(), release = Promise.withResolvers()
+      const failure = Error('transient'), reason = Error('obsolete')
+      let armed = true, closes = 0
+      const resumed = []
+      const t = new LazyTable({size:data.length, async read(p,n) {
+        assert.equal(closes,0)
+        if (!armed) resumed.push(p)
+        if (armed && p === at) {
+          armed = false
+          gate.resolve()
+          await release.promise
+          if (fail) throw failure
+        }
+        return data.subarray(p,p+n)
+      }, async close(){ closes++ }}, {strict:true,cacheBytes:1})
+      assert.equal(t.stats().stride,64)
+      const fresh = memory(data,{strict:true,cacheBytes:128})
+      const anchor = (await t.getRow(0)).id
+      const edit = (table,id) => {
+        if (shift < 0) table.deleteRow(id)
+        else if (shift > 0) table.insertBefore(id,['new'])
+        else table.replaceRow(id,['changed'])
+      }
+      edit(fresh,(await fresh.getRow(0)).id)
+      const active = new AbortController(), waiting = new AbortController()
+      const pending = t.getRow(4,active)
+      await gate.promise
+      const queued = t.getRow(3,waiting)
+      // Validate past the interrupted span, then seek backwards through it.
+      const order = Array.from({length:6+shift},(_,i)=>i)
+      for (let i=order.length-1;i>0;i--) {
+        const j = pick(i+1)
+        ;[order[i],order[j]] = [order[j],order[i]]
+      }
+      const replay = table => [table.validate(),table.getRow(4),table.getRow(2+shift),
+        ...order.map(i=>table.getRow(i)),table.validate()]
+      const results = Promise.allSettled([pending,queued,...replay(t)])
+      edit(t,anchor)
+      waiting.abort(reason)
+      if (abort) active.abort(reason)
+      const drain = pick(2)
+      const closing = drain && t.close()
+      if (drain) await assert.rejects(t.getRow(0),/Closed table/)
+      assert.equal(closes,0)
+      release.resolve()
+      const [first,skipped,...actual] = await results
+      assert.equal(skipped.reason,reason,label)
+      if (fail && !shift) assert.equal(first.reason,failure,label)
+      else if (abort) assert.equal(first.reason,reason,label)
+      if (abort || fail) assert.equal(resumed[0],2,label)
+      const expected = await Promise.allSettled(replay(fresh))
+      const check = (result,syntax) => {
+        if (!syntax) {
+          assert.equal(result.status,'fulfilled',label)
+          return result.value
+        }
+        const e = result.reason
+        assert.deepEqual([e?.name,e?.code,e?.rowIndex,e?.byteOffset],
+          ['CsvSyntaxError',code,2,at],label)
+      }
+      if (!abort && (!fail || shift))
+        assert.deepEqual(check(first,bad),check(expected[1],bad),label)
+      for (const [i,n] of [null,4,2+shift,...order,null].entries()) {
+        const syntax = bad && (n===null || n>=2+shift)
+        const value = check(actual[i],syntax)
+        assert.deepEqual(value,check(expected[i],syntax),label)
+        if (!bad && n===null) assert.equal(value,6,label)
+      }
+      await (closing || t.close())
+      await assert.rejects(t.validate(),/Closed table/)
+      assert.equal(closes,1)
+      await fresh.close()
+    }
+  })
+}
