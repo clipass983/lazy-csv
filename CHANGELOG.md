@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Speed up index construction for long unquoted fields in both parsing modes.
 
 - Recheck row positions after asynchronous seeks so concurrent edits cannot
   combine an old position with a different row's replacement or tail index.

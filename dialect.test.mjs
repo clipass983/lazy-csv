@@ -333,3 +333,23 @@ test('all delimiters resume doubled quotes and split UTF-8 with absolute strict 
     for(let i=0;i<2;i++) assert.deepEqual((await t.getRow(0)).cells,[pad+'"\n🍣','終'])
   }
 })
+
+test('bare runs preserve special bytes at every offset in a four-byte group', async () => {
+  for (let i=0;i<4;i++) {
+    const prefix='x'.repeat(61+i)
+    for (const strict of [false,true]) {
+      const options={strict,delimiter:';',cacheBytes:128}
+      const t=openBlob(new Blob([prefix+';"a""b\nc"\r\n東京;end']),options)
+      assert.deepEqual((await t.getRow(1)).cells,['東京','end'])
+      assert.deepEqual((await t.getRow(0)).cells,[prefix,'a"b\nc'])
+      await t.close()
+      for (const [byte,code] of [[34,'BARE_QUOTE'],[13,'BARE_CR'],[255,'INVALID_UTF8']]) {
+        const bytes=Buffer.concat([Buffer.from(prefix),Buffer.from([byte]),Buffer.from('abcd\nlast')])
+        const table=openBlob(new Blob([bytes]),options)
+        if (strict) await assert.rejects(table.getRow(1),{code,byteOffset:prefix.length,rowIndex:0})
+        else assert.deepEqual((await table.getRow(1)).cells,['last'])
+        await table.close()
+      }
+    }
+  }
+})

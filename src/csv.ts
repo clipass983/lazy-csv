@@ -1,4 +1,4 @@
-import { Dialect, Field, Record, checkEnd, invalid } from './dialect.js'
+import { Dialect, Bare, Field, Record, checkEnd, invalid } from './dialect.js'
 import { Reader } from './source.js'
 
 export interface Span { index: number; start: number; end: number }
@@ -143,6 +143,13 @@ export class Locator {
         const limit = Math.min(data.length, next - base)
         while (i < limit) {
           state = transitions[state + data[i++]]
+          // Consecutive Bare self-loops need no dependency on the previous
+          // lookup. Keep the dialect table authoritative, even for UTF-8.
+          if (state === Bare) {
+            while (i + 4 <= limit &&
+              transitions[Bare + data[i]] === Bare && transitions[Bare + data[i+1]] === Bare &&
+              transitions[Bare + data[i+2]] === Bare && transitions[Bare + data[i+3]] === Bare) i += 4
+          }
           if (state >= Record) {
             if (state !== Record) {
               this.parsed += i
