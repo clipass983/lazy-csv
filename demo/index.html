@@ -49,9 +49,6 @@ footer{margin-top:32px;font-size:13px;color:#6e6e6e}
 <input id="rownum" type="number" min="0" value="500000">
 <button id="go" disabled></button>
 </div>
-<div class="row">
-<button id="compare" disabled></button>
-</div>
 <div class="out" id="out"></div>
 <p class="note" id="note"></p>
 <footer><a href="https://github.com/clipass983/lazy-csv">GitHub: clipass983/lazy-csv</a> ／ <a href="https://www.npmjs.com/package/lazy-csv">npm: lazy-csv</a></footer>
@@ -69,15 +66,13 @@ const STR = {
     last: "最終行へジャンプ",
     rand: "ランダムな行",
     go: "この行を読む",
-    compare: "普通の読み方と比べる（同じ行）",
-    comparing: "比べています…",
     cmpLazy: "lazy-csv",
     cmpNormal: "普通（全文を読んで分割）",
     cmpRatio: r => "約" + r + "倍速い",
     cmpNote: "普通の方式は毎回ファイル全体をメモリに載せて行に分割します（引用符内の改行には未対応の単純方式）。lazy-csvの初回取得には索引作りの走査が含まれる場合があります。",
     cmpTooLarge: "ファイルが大きすぎるため、全文読み込みとの比較は省略しました。",
     initial: "まだCSVがありません。上のボタンで生成するか、ファイルをドロップしてください。",
-    note: "「実際に読んだ量」は、その取得で読み込んだバイト数です。最初のジャンプだけ索引を作るために走査します。2回目以降は必要な部分だけ読みます。",
+    note: "毎回の取得で、同じ行を「全文を読んで分割」する普通の方式とも比べています。最初のジャンプだけ索引を作るために走査します。2回目以降は必要な部分だけ読みます。",
     file: "ファイル",
     rows: "行数",
     inclHeader: "（見出し含む）",
@@ -102,15 +97,13 @@ const STR = {
     last: "Jump to last row",
     rand: "Random row",
     go: "Read this row",
-    compare: "Compare with reading it all (same row)",
-    comparing: "Comparing…",
     cmpLazy: "lazy-csv",
     cmpNormal: "Plain (read all, split lines)",
     cmpRatio: r => "about " + r + "x faster",
     cmpNote: "The plain approach loads the whole file into memory and splits it into lines every time (a simple method that does not handle newlines inside quotes). The first lazy-csv fetch may include the index-building scan.",
     cmpTooLarge: "File too large; skipped the read-it-all comparison.",
     initial: "No CSV yet. Generate one above, or drop a file.",
-    note: "\"Actually read\" is the number of bytes loaded for that fetch. The first jump scans the file to build an index; after that, only the needed parts are read.",
+    note: "Every fetch is also timed against the plain approach: reading the whole file and splitting it into lines. The first jump scans the file to build an index; after that, only the needed parts are read.",
     file: "File",
     rows: "Rows",
     inclHeader: " (including header)",
@@ -139,6 +132,8 @@ const out = document.getElementById("out");
 const stats = document.getElementById("stats");
 const fmt = n => n.toLocaleString(lang === "ja" ? "ja-JP" : "en-US");
 const mb = n => (n / 1048576).toFixed(1) + " MB";
+const fmtBytes = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(2) + " MB";
+const fmtMs = ms => ms < 1 ? ms.toFixed(2) + " ms" : ms < 10 ? ms.toFixed(1) + " ms" : Math.round(ms) + " ms";
 
 function renderStats() {
   if (!lastStats) { stats.innerHTML = ""; return; }
@@ -146,15 +141,15 @@ function renderStats() {
   if (lastStats.kind === "file") {
     stats.innerHTML = "<span>" + s.file + " <b>" + mb(blobSize) + "</b></span>" +
       (rowCount ? "<span>" + s.rows + " <b>" + fmt(rowCount) + "</b>" + s.inclHeader + "</span>" : "");
-  } else if (lastStats.kind === "compare") {
-    stats.innerHTML = "<span>" + s.cmpLazy + " <b>" + lastStats.lazyMs.toFixed(1) + " ms</b> (" + mb(lastStats.lazyRead) + ")</span>" +
-      "<span>" + s.cmpNormal + " <b>" + lastStats.normalMs.toFixed(0) + " ms</b> (" + mb(blobSize) + ")</span>" +
-      (lastStats.lazyMs > 0 ? "<span><b>" + s.cmpRatio(Math.max(1, Math.round(lastStats.normalMs / lastStats.lazyMs))) + "</b></span>" : "");
   } else {
-    stats.innerHTML = "<span>" + s.file + " <b>" + mb(blobSize) + "</b></span>" +
-      "<span>" + s.time + " <b>" + lastStats.ms.toFixed(0) + " ms</b></span>" +
-      "<span>" + s.read + " <b>" + mb(lastStats.read) + "</b>" +
-      s.ofTotal(blobSize ? (lastStats.read / blobSize * 100).toFixed(2) : "0") + "</span>";
+    const ratio = lastStats.normalMs != null
+      ? Math.max(1, Math.round(lastStats.normalMs / Math.max(lastStats.ms, 0.01))) : null;
+    stats.innerHTML = "<span>" + s.cmpLazy + " <b>" + fmtMs(lastStats.ms) + "</b> (" + fmtBytes(lastStats.read) +
+      s.ofTotal(blobSize ? (lastStats.read / blobSize * 100).toFixed(3) : "0") + ")</span>" +
+      (lastStats.normalMs != null
+        ? "<span>" + s.cmpNormal + " <b>" + fmtMs(lastStats.normalMs) + "</b> (" + fmtBytes(blobSize) + ")</span>" +
+          "<span><b>" + s.cmpRatio(fmt(ratio)) + "</b></span>"
+        : "<span>" + s.cmpTooLarge + "</span>");
   }
 }
 function renderOut() {
@@ -175,7 +170,6 @@ function applyLang() {
   document.getElementById("last").textContent = s.last;
   document.getElementById("rand").textContent = s.rand;
   document.getElementById("go").textContent = s.go;
-  document.getElementById("compare").textContent = s.compare;
   document.getElementById("note").textContent = s.note;
   document.querySelectorAll("#lang button").forEach(b => b.classList.toggle("on", b.dataset.lang === lang));
   renderStats();
@@ -190,7 +184,7 @@ document.querySelectorAll("#lang button").forEach(b => {
 });
 
 function setEnabled(on) {
-  for (const id of ["last", "rand", "go", "compare"]) document.getElementById(id).disabled = !on;
+  for (const id of ["last", "rand", "go"]) document.getElementById(id).disabled = !on;
 }
 function showError(e) {
   outState = { kind: "error", message: e && e.message ? e.message : String(e) };
@@ -214,9 +208,17 @@ async function jump(n, labelKey) {
     const row = await table.getRow(n);
     const ms = performance.now() - t0;
     const read = table.stats().bytesRead - before;
+    let normalMs = null;
+    if (currentBlob && blobSize <= 200 * 1048576) {
+      const t1 = performance.now();
+      const text = await currentBlob.text();
+      const lines = text.split(/\r?\n/);
+      void (lines[n] || "").split(",");
+      normalMs = performance.now() - t1;
+    }
     outState = { kind: "row", labelKey, n, cells: row.cells.join(" , ") };
     renderOut();
-    lastStats = { kind: "jump", ms, read };
+    lastStats = { kind: "jump", ms, read, normalMs };
     renderStats();
   } catch (e) { showError(e); }
 }
@@ -260,37 +262,6 @@ async function openFile(file) {
     if (rowCount > 0) await jump(rowCount - 1, "lastRow");
   } catch (e) { showError(e); }
 }
-async function compare() {
-  if (!table || !currentBlob) return;
-  const btn = document.getElementById("compare");
-  btn.disabled = true;
-  try {
-    if (blobSize > 200 * 1048576) throw new Error(t().cmpTooLarge);
-    let n = parseInt(document.getElementById("rownum").value, 10);
-    if (!isFinite(n)) n = rowCount > 0 ? rowCount - 1 : 0;
-    if (rowCount > 0) n = Math.max(0, Math.min(rowCount - 1, n));
-    outState = { kind: "transient" };
-    out.textContent = t().comparing;
-    await new Promise(r => setTimeout(r, 0));
-    const before = table.stats().bytesRead;
-    let t0 = performance.now();
-    const row = await table.getRow(n);
-    const lazyMs = performance.now() - t0;
-    const lazyRead = table.stats().bytesRead - before;
-    t0 = performance.now();
-    const text = await currentBlob.text();
-    const lines = text.split(/\r?\n/);
-    const cells = (lines[n] || "").split(",");
-    const normalMs = performance.now() - t0;
-    outState = { kind: "row", labelKey: "chosenRow", n, cells: row.cells.join(" , ") };
-    renderOut();
-    lastStats = { kind: "compare", lazyMs, lazyRead, normalMs };
-    renderStats();
-    document.getElementById("note").textContent = t().cmpNote;
-  } catch (e) { showError(e); }
-  btn.disabled = false;
-}
-document.getElementById("compare").addEventListener("click", compare);
 document.getElementById("gen").addEventListener("click", generate);
 document.getElementById("last").addEventListener("click", () => { if (rowCount > 0) jump(rowCount - 1, "lastRow"); });
 document.getElementById("rand").addEventListener("click", () => {
