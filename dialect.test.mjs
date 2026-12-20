@@ -283,3 +283,53 @@ test('exhaustive short semicolon inputs match an independent whole-string gramma
     }
   }
 })
+
+test('a seek cannot combine a stale position with a later replacement or tail',async()=>{
+  for(const tail of [false,true]) {
+    const bytes=Buffer.from('a\nb\nc')
+    let edit
+    const t=new LazyTable({size:bytes.length,async read(p,n){
+      if(edit) { const run=edit; edit=undefined; run() }
+      return bytes.subarray(p,p+n)
+    }},{cacheBytes:1})
+    const a=await t.getRow(0), b=await t.getRow(1)
+    await t.getRow(2)
+    t.appendRow(['last'])
+    edit=()=>{
+      t.deleteRow(a.id)
+      t.replaceRow(b.id,['changed'])
+    }
+    assert.deepEqual((await t.getRow(tail?2:1)).cells,[tail?'last':'c'])
+    await t.close()
+  }
+})
+
+test('loose appends require a closed final field, raw snapshots stay byte exact',async()=>{
+  for(const suffix of ['','\n','\r\n','""']) {
+    const input='\uFEFFok\n12";"unfinished'+suffix
+    const t=source(input,{strict:false,delimiter:';',cacheBytes:1})
+    await t.getRow(0)
+    const raw=t.stream()
+    const id=t.appendRow(['next'])
+    const appended=t.stream()
+    t.deleteRow(id)
+    await assert.rejects(buffer(appended),/Unclosed quoted field/)
+    assert.deepEqual(await buffer(raw),Buffer.from(input))
+    await t.close()
+  }
+  const t=source('\uFEFF"a"suffix;12"\r',{strict:false,delimiter:';'})
+  t.appendRow(['next'])
+  assert.equal(String(await buffer(t.stream())),'\uFEFF"a"suffix;12"\r\r\nnext')
+})
+
+test('all delimiters resume doubled quotes and split UTF-8 with absolute strict offsets',async()=>{
+  for(const code of [9,...Array.from({length:95},(_,i)=>32+i)]) {
+    if(code===34) continue
+    const delimiter=String.fromCharCode(code)
+    const pad='x'.repeat(59)
+    const bytes=Buffer.from('\uFEFF"'+pad+'""\n🍣"'+delimiter+'終\r\nあ"')
+    const t=source(bytes,{delimiter,cacheBytes:64})
+    await assert.rejects(t.getRow(1),fails('BARE_QUOTE',1,bytes.length-1))
+    for(let i=0;i<2;i++) assert.deepEqual((await t.getRow(0)).cells,[pad+'"\n🍣','終'])
+  }
+})

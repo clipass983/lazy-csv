@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## Unreleased
+
+- Recheck row positions after asynchronous seeks so concurrent edits cannot
+  combine an old position with a different row's replacement or tail index.
+- Reject unterminated quoted input when streaming appended rows in permissive
+  mode. Streaming without appends still preserves raw input.
+
+## 0.1.0
 
 - Initial implementation: lazy byte-range reading of large UTF-8 CSV files,
   a fixed-stride index that records cumulative row counts and CSV parser

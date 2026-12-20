@@ -40,8 +40,9 @@ export class Locator {
   // All edited source spans are already indexed. Only the final raw range
   // can include an unindexed suffix. Validate it without advancing the index
   // or sharing mutable parser state with another stream or a concurrent seek.
-  range(from: number, to: number): AsyncGenerator<Uint8Array, void> {
-    if (!this.dialect.strict || to <= this.pos) return this.reader.range(from, to)
+  range(from: number, to: number, appending = false): AsyncGenerator<Uint8Array, void> {
+    // An open quote at EOF would swallow the separator and appended rows.
+    if ((!this.dialect.strict && !appending) || to <= this.pos) return this.reader.range(from, to)
     return this.checkedRange(from, to, this.pos, this.count)
   }
 
@@ -59,7 +60,7 @@ export class Locator {
         }
       }
       from += chunk.length
-      if (from === this.size) checkEnd(state, row, from)
+      if (from === this.size) checkEnd(state, row, from, this.dialect.strict)
       yield chunk
     }
   }

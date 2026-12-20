@@ -1,6 +1,6 @@
 import { Dialect } from './dialect.js'
 import { Reader, type Source } from './source.js'
-import { Locator, parse } from './csv.js'
+import { Locator, parse, type Span } from './csv.js'
 import { Edits, type RowId } from './edits.js'
 export type { RowId, Source }
 
@@ -124,10 +124,20 @@ export class TableCore {
     return this.enqueue(async () => {
       signal?.throwIfAborted()
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid row')
-      const target = this.edits.resolve(n)
-      if (typeof target !== 'number') return { id: target.id, cells: [...target.cells] }
-      const span = await this.locator.find(target, signal)
-      signal?.throwIfAborted()
+      // A seek can yield to synchronous edits. Match its original index to
+      // the current position before consulting replacements or the tail.
+      let target = this.edits.resolve(n)
+      let span: Span | undefined
+      for (;;) {
+        if (typeof target !== 'number') return { id: target.id, cells: [...target.cells] }
+        const revision = this.revision
+        span = await this.locator.find(target, signal)
+        signal?.throwIfAborted()
+        if (revision === this.revision) break
+        const current = this.edits.resolve(n)
+        if (current === target) break
+        target = current
+      }
       if (!span) {
         const row = this.edits.appended(target - this.locator.stats().indexedRows)
         if (!row) return undefined
@@ -189,7 +199,7 @@ export class TableCore {
             (await reader.at(from))[0] === 239 && (await reader.at(from+1))[0] === 187 &&
             (await reader.at(from+2))[0] === 191) yield new Uint8Array([239,187,191])
         empty = false
-        yield* locator.range(from, to)
+        yield* locator.range(from, to, tail.length > 0)
       }
       // Keep the BOM ahead of any insertion, even when the input is BOM-only.
       if (size >= 3 && (groups[0]?.span.start === 0 || (size === 3 && tail.length))) {
