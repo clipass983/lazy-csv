@@ -367,3 +367,18 @@ test('bare runs stop at delimiters and strict errors around checkpoints', async 
     await table.close()
   }
 })
+
+test('bare scan consumes a transition on the last byte of a short read exactly once', async () => {
+  for (const end of [',', '\n', '\r\n', '東']) {
+    const t = source('abcdef' + end + 'x', { cacheBytes: 64 })
+    try {
+      const split = end.includes('\n')
+      assert.equal(await t.validate(), split ? 2 : 1)
+      assert.deepEqual((await t.getRow(0)).cells,
+        split ? ['abcdef'] : end === ',' ? ['abcdef', 'x'] : ['abcdef東x'])
+      if (split) assert.deepEqual((await t.getRow(1)).cells, ['x'])
+    } finally {
+      await t.close()
+    }
+  }
+})

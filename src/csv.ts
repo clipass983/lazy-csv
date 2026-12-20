@@ -151,7 +151,10 @@ export class Locator {
           // Consecutive Bare self-loops need no dependency on the previous
           // lookup. Keep the dialect table authoritative, even for UTF-8.
           if (state === Bare) {
-            while (i < limit && transitions[Bare + data[i]] === Bare) i++
+            while (i < limit) {
+              state = transitions[Bare + data[i++]]
+              if (state !== Bare) break
+            }
           }
           if (state >= Record) {
             if (state !== Record) {
