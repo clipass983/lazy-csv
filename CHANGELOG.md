@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Reduce fixed checkpoint storage from 24 to 17 bytes while preserving the budget calculation and seek stride.
 - Speed up index construction for long unquoted fields in both parsing modes.
 
 - Recheck row positions after asynchronous seeks so concurrent edits cannot

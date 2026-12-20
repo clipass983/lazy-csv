@@ -5,6 +5,7 @@ export interface Span { index: number; start: number; end: number }
 
 export class Locator {
   private fixed: Float64Array
+  private states: Uint8Array
   private recent: Float64Array
   private stride: number
   private pos = 0
@@ -22,13 +23,17 @@ export class Locator {
     const slots = Math.floor(budget / 24)
     if (hot >= slots) throw RangeError('Insufficient index budget')
     this.stride = Math.max(64, Math.ceil(size / (slots - hot)))
-    this.fixed = new Float64Array(3 * Math.ceil(size / this.stride))
+    // Keep the 24-byte budget unit for stable stride and seek costs.
+    const checkpoints = Math.ceil(size / this.stride)
+    this.fixed = new Float64Array(2 * checkpoints)
+    // Live states are transition table offsets, each a multiple of 256.
+    this.states = new Uint8Array(checkpoints)
     this.recent = new Float64Array(3 * Math.min(size, hot))
   }
 
   stats() {
     return { indexedBytes: this.pos, indexedRows: this.count, parsedBytes: this.parsed,
-      hits: this.hits, stride: this.stride, indexBytes: this.fixed.byteLength + this.recent.byteLength }
+      hits: this.hits, stride: this.stride, indexBytes: this.fixed.byteLength + this.states.byteLength + this.recent.byteLength }
   }
 
   private async hasBom(compact: boolean, signal?: AbortSignal) {
@@ -98,13 +103,13 @@ export class Locator {
       let lo = 0, hi = Math.ceil(pos / stride)
       while (lo + 1 < hi) {
         const mid = Math.floor((lo + hi) / 2)
-        if (fixed[mid*3] <= index) lo = mid
+        if (fixed[mid*2] <= index) lo = mid
         else hi = mid
       }
       pos = lo * stride
-      count = fixed[lo*3]
-      start = fixed[lo*3+1]
-      state = fixed[lo*3+2]
+      count = fixed[lo*2]
+      start = fixed[lo*2+1]
+      state = this.states[lo] * 256
       // Resume at the most advanced valid starting point. A checkpoint
       // inside a huge row can still be better than the preceding row end.
       if (index === this.following && this.boundary > pos) {
@@ -133,10 +138,11 @@ export class Locator {
       let i = 0
       while (i < data.length && !result) {
         if (pos === next) {
-          const k = pos / stride * 3
+          const checkpoint = pos / stride
+          const k = checkpoint * 2
           fixed[k] = count
           fixed[k+1] = start
-          fixed[k+2] = state
+          this.states[checkpoint] = state / 256
           next += stride
         }
         // Hoist checkpoint and EOF tests out of the per-byte loop.

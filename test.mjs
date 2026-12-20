@@ -138,14 +138,14 @@ test('append after deletes, inserts, replacements and delayed EOF discovery',asy
 })
 
 test('index storage uses actual number of checkpoints and bounded recent slots',()=>{
-  for(const [size,bytes] of [[0,0],[1,24],[26,24],[64,24],[65,48],[4096,1536]]) {
+  for(const [size,bytes] of [[0,0],[1,17],[26,17],[64,17],[65,34],[4096,1088]]) {
     const t=new LazyTable({size,read:async()=>assert.fail()})
     assert.equal(t.stats().indexBytes,bytes)
   }
-  assert.equal(table('x',1,1,100).stats().indexBytes,48)
+  assert.equal(table('x',1,1,100).stats().indexBytes,41)
   const small=new LazyTable({size:1000000,read:async()=>assert.fail()},
     {indexBudgetBytes:73,recentRows:2})
-  assert.equal(small.stats().indexBytes,72)
+  assert.equal(small.stats().indexBytes,65)
 })
 
 test('many reverse-order replacements and consecutive deletions preserve positions',async()=>{
@@ -218,4 +218,15 @@ test('inserted IDs survive sibling shifts and deletion of the original anchor', 
   assert.throws(() => t.replaceRow(last, ['stale']), /deleted/)
   assert.equal(await text(t.stream()), 'a\nmiddle\n')
   await t.close()
+})
+
+test('strict indexed seeks resume inside quoted UTF-8 and between CR and LF', async()=>{
+  for (const cell of ['x'.repeat(62)+'😀', 'x'.repeat(61)]) {
+    const bytes=Buffer.from('"'+cell+'"\r\nlast')
+    const t=new LazyTable({size:bytes.length,async read(i,n){return bytes.subarray(i,i+n)}},
+      {strict:true,indexBudgetBytes:48})
+    await t.getRow(1)
+    assert.deepEqual((await t.getRow(0)).cells,[cell])
+    await t.close()
+  }
 })
