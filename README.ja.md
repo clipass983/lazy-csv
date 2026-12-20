@@ -2,6 +2,8 @@
 
 [English](README.md)
 
+**[デモ](https://clipass983.github.io/lazy-csv/)** — ブラウザで100万行CSVを生成してジャンプできます。
+
 Node.js 22 以降またはブラウザ向け API で UTF-8 CSV をバイト範囲ごとに読み込み、編集するライブラリ。ESM、実行時依存なし。MIT © 2026 clipasu。
 
 ## はじめに

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lazy-csv デモ — 巨大CSVを部分読み込み</title>
+<meta name="description" content="Read and edit huge CSV files with small memory. Try it in your browser.">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#FCEFDD;color:#344036;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+.wrap{max-width:720px;margin:0 auto;padding:28px 18px 48px}
+h1{font-size:30px;margin:0 0 4px}
+.sub{color:#606860;font-size:14px;margin:0 0 16px;line-height:1.7}
+a{color:#5d7a5d}
+button{padding:10px 14px;border-radius:999px;border:1px solid #d8c9ae;background:#fffdf7;color:#344036;font:inherit;font-size:14px;cursor:pointer}
+button.main{background:#698569;color:#fff;border-color:#698569;width:100%;padding:13px}
+button:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:6px;margin:10px 0;flex-wrap:wrap}
+.row button{flex:1}
+input[type=number]{width:120px;padding:9px;border:1px solid #d8c9ae;border-radius:999px;background:#fffdf7;color:#344036;font:inherit;font-size:14px;text-align:center}
+.drop{margin:10px 0;padding:18px;border:1px dashed #b9a888;border-radius:12px;text-align:center;color:#606860;font-size:14px;background:#fffdf7;cursor:pointer}
+.drop.over{border-color:#698569;color:#5d7a5d;background:#fff8ec}
+.out{padding:14px;border:1px solid #d8c9ae;border-radius:12px;background:#fff8ec;font-size:14px;line-height:1.8;white-space:pre-wrap;word-break:break-all;min-height:68px;font-family:ui-monospace,Menlo,monospace}
+.stats{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0;font-size:14px}
+.stats b{color:#5d7a5d}
+.note{font-size:12px;color:#606860;line-height:1.7}
+footer{margin-top:32px;font-size:13px;color:#606860}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>lazy-csv</h1>
+<p class="sub">巨大CSVを全部読み込まず、必要な行だけ読む。ブラウザ内で100万行のCSVを作って試せます。自分のCSVも開けます（送信なし）。</p>
+<button class="main" id="gen">100万行のCSVを作る（約50MB）</button>
+<div class="drop" id="drop">自分のCSVファイルをここにドロップ、またはクリックして選択<input type="file" id="file" accept=".csv,.tsv,text/csv" hidden></div>
+<div class="stats" id="stats"></div>
+<div class="row">
+<button id="last" disabled>最終行へジャンプ</button>
+<button id="rand" disabled>ランダムな行</button>
+</div>
+<div class="row">
+<input id="rownum" type="number" min="0" value="500000">
+<button id="go" disabled>この行を読む</button>
+</div>
+<div class="out" id="out">まだCSVがありません。上のボタンで生成するか、ファイルをドロップしてください。</div>
+<p class="note">「実際に読んだ量」は、その取得で読み込んだバイト数です。最初のジャンプだけ索引を作るために走査します。2回目以降は必要な部分だけ読みます。</p>
+<footer><a href="https://github.com/clipass983/lazy-csv">GitHub: clipass983/lazy-csv</a> ／ <a href="https://www.npmjs.com/package/lazy-csv">npm: lazy-csv</a></footer>
+</div>
+<script type="module">
+import { openBlob } from "./lazy-csv.js";
+
+const ROWS = 1000000;
+let table = null, blobSize = 0, rowCount = 0; // rowCount includes header
+const out = document.getElementById("out");
+const stats = document.getElementById("stats");
+const fmt = n => n.toLocaleString("ja-JP");
+const mb = n => (n / 1048576).toFixed(1) + " MB";
+
+function setEnabled(on) {
+  for (const id of ["last", "rand", "go"]) document.getElementById(id).disabled = !on;
+}
+function showError(e) {
+  out.textContent = "エラー: " + (e && e.message ? e.message : String(e));
+}
+async function setTable(blob, rows) {
+  if (table) { try { await table.close(); } catch (_) {} }
+  table = openBlob(blob);
+  blobSize = blob.size;
+  rowCount = rows;
+  setEnabled(true);
+  stats.innerHTML = "<span>ファイル <b>" + mb(blobSize) + "</b></span>" +
+    (rowCount ? "<span>行数 <b>" + fmt(rowCount) + "</b>（見出し含む）</span>" : "");
+}
+async function jump(n, label) {
+  if (!table) return;
+  try {
+    const before = table.stats().bytesRead;
+    const t0 = performance.now();
+    const row = await table.getRow(n);
+    const ms = performance.now() - t0;
+    const read = table.stats().bytesRead - before;
+    out.textContent = label + "（" + fmt(n) + "行目）: " + row.cells.join(" , ");
+    stats.innerHTML = "<span>ファイル <b>" + mb(blobSize) + "</b></span>" +
+      "<span>取得時間 <b>" + ms.toFixed(0) + " ms</b></span>" +
+      "<span>実際に読んだ量 <b>" + mb(read) + "</b>（全体の" + (blobSize ? (read / blobSize * 100).toFixed(2) : "0") + "%）</span>";
+  } catch (e) { showError(e); }
+}
+async function generate() {
+  const btn = document.getElementById("gen");
+  btn.disabled = true;
+  try {
+    const cities = ["Tokyo","Osaka","Kyoto","Nagoya","Fukuoka","Sapporo","Sendai","Kobe"];
+    const parts = ["id,city,amount,note\n"];
+    for (let start = 1; start <= ROWS; start += 50000) {
+      let s = "";
+      const end = Math.min(start + 50000, ROWS + 1);
+      for (let i = start; i < end; i++) {
+        s += i + "," + cities[i % 8] + "," + (i * 37 % 100000) + ",item-" + i + "\n";
+      }
+      parts.push(s);
+      out.textContent = "生成中… " + fmt(end - 1) + " / " + fmt(ROWS) + " 行";
+      await new Promise(r => setTimeout(r, 0));
+    }
+    const blob = new Blob(parts, { type: "text/csv" });
+    await setTable(blob, ROWS + 1);
+    btn.textContent = "作り直す";
+    await jump(ROWS, "最終行");
+  } catch (e) { showError(e); }
+  btn.disabled = false;
+}
+async function openFile(file) {
+  try {
+    out.textContent = "開いています… " + file.name;
+    await setTable(file, 0);
+    // Count rows once so last/random jumps work; this scans the file.
+    rowCount = await table.validate();
+    document.getElementById("rownum").max = Math.max(0, rowCount - 1);
+    out.textContent = file.name + "（" + mb(blobSize) + "、" + fmt(rowCount) + "行）を開きました。";
+    stats.innerHTML = "<span>ファイル <b>" + mb(blobSize) + "</b></span><span>行数 <b>" + fmt(rowCount) + "</b>（見出し含む）</span>";
+    if (rowCount > 0) await jump(rowCount - 1, "最終行");
+  } catch (e) { showError(e); }
+}
+document.getElementById("gen").addEventListener("click", generate);
+document.getElementById("last").addEventListener("click", () => { if (rowCount > 0) jump(rowCount - 1, "最終行"); });
+document.getElementById("rand").addEventListener("click", () => {
+  if (rowCount <= 1) return;
+  const n = 1 + Math.floor(Math.random() * (rowCount - 1));
+  document.getElementById("rownum").value = n;
+  jump(n, "ランダム");
+});
+document.getElementById("go").addEventListener("click", () => {
+  const n = parseInt(document.getElementById("rownum").value, 10);
+  if (isFinite(n)) jump(Math.max(0, rowCount ? Math.min(rowCount - 1, n) : n), "指定行");
+});
+const drop = document.getElementById("drop");
+const fileInput = document.getElementById("file");
+drop.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => { if (fileInput.files[0]) openFile(fileInput.files[0]); });
+for (const ev of ["dragover", "dragenter"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); });
+for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); });
+drop.addEventListener("drop", e => {
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) openFile(f);
+});
+</script>
+</body>
+</html>

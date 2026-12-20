@@ -2,6 +2,8 @@
 
 [日本語](README.ja.md)
 
+**[Live demo](https://clipass983.github.io/lazy-csv/)** — generate a million-row CSV in your browser and jump around it.
+
 Read and edit UTF-8 CSV by byte range on Node.js 22+ or via the browser API. ESM, no runtime dependencies. MIT © 2026 clipasu.
 
 ## Quick start
