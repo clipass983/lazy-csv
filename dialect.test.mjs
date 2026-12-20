@@ -405,3 +405,18 @@ test('changing Source.size during a read rejects without committing the block', 
     await table.close()
   }
 })
+
+test('ASCII delimiter before a quoted newline across word and checkpoint boundaries', async () => {
+  for (const delimiter of ['A', '#']) for (const strict of [false, true]) {
+    for (let offset = 60; offset <= 64; offset++) {
+      const first = 'x'.repeat(offset)
+      const input = first + delimiter + '"y\nz"\r\n'
+      const last = 'w'.repeat(4096 - input.length)
+      const table = source(input + last, { delimiter, strict, indexBudgetBytes: 64 * 24 })
+      assert.equal(await table.validate(), 2)
+      assert.deepEqual((await table.getRow(1)).cells, [last])
+      assert.deepEqual((await table.getRow(0)).cells, [first, 'y\nz'])
+      await table.close()
+    }
+  }
+})

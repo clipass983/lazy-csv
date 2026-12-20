@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Cover ASCII delimiters before quoted newlines at word and index boundaries in both parsing modes.
 - Speed up indexing and validation by scanning runs of unquoted ASCII four bytes at a time.
 - Reject changes to custom Source.size detected during reads to prevent stalled scans and inconsistent stream lengths.
 - Speed up scans and decoding of quoted fields and skip line-ending reads for deletions without insertions.
