@@ -147,3 +147,69 @@ test('overlapping browser snapshots survive edits and cancellation', async () =>
   assert.deepEqual((await table.getRow(1)).cells, ['z'])
   await table.close()
 })
+
+for (const [entry, Table] of [['lazy-csv', NodeTable], ['lazy-csv/browser', LazyTable]]) {
+  test(entry + ' snapshot cancellation and edits leave a blocked seek independently abortable', async () => {
+    const input = '\uFEFFhead\r\n' + '京,2\n'.repeat(80) + 'last\r'
+    const data = encode(input)
+    const started = Promise.withResolvers(), release = Promise.withResolvers()
+    let reads = 0
+    const table = new Table({
+      size: data.length,
+      async read(p, n) {
+        if (++reads === 1) {
+          started.resolve()
+          await release.promise
+          return data.slice(p, p + 1)
+        }
+        return data.slice(p, p + n)
+      }
+    }, { cacheBytes: 7 })
+    const controller = new AbortController(), reason = Error('obsolete seek')
+    const seek = table.getRow(75, { signal: controller.signal })
+    await started.promise
+    const cancelled = table.stream()[Symbol.asyncIterator]()
+    const tail = table.appendRow(['old'])
+    const kept = table.stream()
+    assert.equal((await cancelled.next()).done, false)
+    table.replaceRow(tail, ['new'])
+    controller.abort(reason)
+    await cancelled.return()
+    const drain = async s => new Uint8Array(await buffer(s))
+    assert.deepEqual(await drain(kept), encode(input + '\r\nold'))
+    const before = reads
+    release.resolve()
+    await assert.rejects(seek, error => error === reason)
+    assert.equal(reads, before)
+    assert.deepEqual(await drain(table.stream()), encode(input + '\r\nnew'))
+    await table.close()
+  })
+
+  test(entry + ' close drains a failing stream read and preserves the close error', async () => {
+    const started = Promise.withResolvers(), release = Promise.withResolvers()
+    const failed = Error('read'), closing = Error('close'), events = []
+    const table = new Table({
+      size: 20,
+      async read() {
+        events.push('read')
+        started.resolve()
+        await release.promise
+        events.push('fail')
+        throw failed
+      },
+      async close() { events.push('close'); throw closing }
+    }, { cacheBytes: 2 })
+    const stream = assert.rejects(buffer(table.stream()), error => error === failed)
+    await started.promise
+    const done = table.close()
+    const rejected = assert.rejects(done, error => error === closing)
+    await assert.rejects(table.getRow(0), /Closed table/)
+    assert.deepEqual(events, ['read'])
+    release.resolve()
+    await Promise.all([stream, rejected])
+    assert.equal(table.close(), done)
+    assert.throws(() => table.stream(), /Closed table/)
+    await assert.rejects(table.getRow(1), /Closed table/)
+    assert.deepEqual(events, ['read', 'fail', 'close'])
+  })
+}

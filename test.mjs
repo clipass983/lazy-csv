@@ -552,3 +552,28 @@ test('withCsv handles early close, escaped work and failed opens', async t => {
   assert.match((await late).message, /Closed/)
   assert.deepEqual(await readdir(dir), ['in'])
 })
+
+test('withCsv propagates late strict failure after both snapshot saves clean up', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in')
+  const input = 'a\n'.repeat(40000) + 'bad"'
+  await writeFile(src, input)
+  let current, failure
+  await assert.rejects(withCsv(src, async table => {
+    current = table
+    const first = table.save(join(dir, 'original'))
+    table.appendRow(['tail'])
+    const results = await Promise.allSettled([first, table.save(join(dir, 'edited'))])
+    for (const { status, reason } of results) {
+      assert.equal(status, 'rejected')
+      assert.ok(reason instanceof CsvSyntaxError)
+      assert.deepEqual([reason.code, reason.rowIndex, reason.byteOffset], ['BARE_QUOTE', 40000, 80003])
+    }
+    failure = results[1].reason
+    throw failure
+  }, { strict: true }), error => error === failure)
+  await assert.rejects(current.getRow(0), /Closed table/)
+  assert.deepEqual(await readdir(dir), ['in'])
+  assert.equal(await readFile(src, 'utf8'), input)
+})
