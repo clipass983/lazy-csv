@@ -353,3 +353,17 @@ test('bare runs preserve special bytes at every offset in a four-byte group', as
     }
   }
 })
+
+test('bare runs stop at delimiters and strict errors around checkpoints', async () => {
+  for (const length of [63, 64, 65]) {
+    const field = 'x'.repeat(length)
+    const bytes = Buffer.from(field + ',ok\n' + field + '"\n')
+    const table = new LazyTable({
+      size: bytes.length,
+      async read(p, n) { return bytes.subarray(p, p+n) }
+    }, { strict: true })
+    assert.deepEqual((await table.getRow(0)).cells, [field, 'ok'])
+    await assert.rejects(table.getRow(1), fails('BARE_QUOTE', 1, 2*length+4))
+    await table.close()
+  }
+})

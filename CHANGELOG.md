@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Speed up CSV indexing and validation by avoiding repeated lookups near the ends of unquoted fields.
 - Fix stale getRow results when rows are inserted, deleted or replaced while reading row bytes after a seek.
 - Remove redundant parser state and simplify internal edit and validation code.
 - Speed up insertion and deletion within large groups of added rows, including appended rows.
