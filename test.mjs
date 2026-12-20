@@ -439,3 +439,116 @@ test('save cleans up after a partial read failure and supports empty output', as
   assert.equal(await readFile(path, 'utf8'), '')
   await empty.close()
 })
+
+import { link, mkdir, symlink } from 'node:fs/promises'
+import { relative } from 'node:path'
+
+test('save refuses aliases and invalid destinations without leaving staging files', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in'), sub = join(dir, 'sub')
+  await mkdir(sub)
+  await writeFile(src, 'original')
+  await link(src, join(dir, 'hard'))
+  const aliases = [src, dir + '/./in', sub + '/../in', join(dir, 'hard'), sub]
+  if (process.platform !== 'win32') {
+    await symlink(src, join(dir, 'soft'))
+    aliases.push(join(dir, 'soft'))
+  }
+  const before = (await readdir(dir)).sort()
+  await withCsv(relative(process.cwd(), src), async table => {
+    table.appendRow(['changed'])
+    for (const path of [...aliases, src + '/', dir + '/new/', dir + '/missing/out', join(dir, 'a'.repeat(300))])
+      await assert.rejects(table.save(path))
+    assert.deepEqual((await readdir(dir)).sort(), before)
+    assert.deepEqual(await readdir(sub), [])
+    const path = relative(process.cwd(), join(sub, '日本 語.csv'))
+    await table.save(path)
+    assert.equal(await readFile(path, 'utf8'), 'original\nchanged')
+  })
+  assert.equal(await readFile(src, 'utf8'), 'original')
+})
+
+test('concurrent saves and stream retain independent snapshots during reads and edits', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in'), a = join(dir, 'a'), b = join(dir, 'b')
+  await writeFile(src, '\uFEFFa\r\nb\r\nc')
+  await withCsv(src, async table => {
+    const first = (await table.getRow(0)).id
+    const inserted = table.insertBefore(first, ['before'])
+    const tail = table.appendRow(['tail'])
+    const stream = buffer(table.stream())
+    const saves = Promise.allSettled([table.save(a), table.save(a)])
+    table.replaceRow(inserted, ['new'])
+    table.deleteRow(first)
+    table.replaceRow(tail, ['end'])
+    const rows = table.rows()
+    const next = rows.next()
+    const read = table.getRow(1)
+    const second = table.save(b)
+    table.replaceRow(tail, ['later'])
+    const [results, bytes, row, original] = await Promise.all([saves, stream, next, read, second])
+    await rows.return()
+    assert.deepEqual(row.value.cells, ['new'])
+    assert.deepEqual(original.cells, ['b'])
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1)
+    assert.equal(results.find(r => r.status === 'rejected').reason.code, 'EEXIST')
+    assert.deepEqual(await readFile(a), bytes)
+    assert.equal(bytes.toString(), '\uFEFFbefore\r\na\r\nb\r\nc\ntail')
+    assert.equal(await readFile(b, 'utf8'), '\uFEFFnew\r\nb\r\nc\nend')
+  }, { strict: true, cacheBytes: 1 })
+  assert.deepEqual((await readdir(dir)).sort(), ['a','b','in'])
+})
+
+test('save rolls back late syntax errors after writing complete chunks', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in')
+  for (const strict of [true, false]) {
+    await writeFile(src, 'a\n'.repeat(40000) + (strict ? 'bad"' : '"open'))
+    await withCsv(src, async table => {
+      table.replaceRow((await table.getRow(0)).id, ['edited'])
+      if (!strict) table.appendRow(['tail'])
+      await assert.rejects(table.save(join(dir, 'out')), strict ? { code: 'BARE_QUOTE' } : /Unclosed/)
+      assert.deepEqual(await readdir(dir), ['in'])
+    }, { strict })
+  }
+})
+
+test('save matches stream byte for byte for BOM and raw ranges', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in')
+  for (const [i, input] of [Buffer.from([255,0,13,10]), '\uFEFF', 'drop\n\uFEFFkeep', csv].entries()) {
+    await writeFile(src, input)
+    await withCsv(src, async table => {
+      if (i === 1) table.appendRow(['only'])
+      if (i === 2) table.deleteRow((await table.getRow(0)).id)
+      const path = join(dir, String(i))
+      const [bytes] = await Promise.all([buffer(table.stream()), table.save(path)])
+      assert.deepEqual(await readFile(path), bytes)
+      assert.deepEqual(bytes, Buffer.from([input, '\uFEFFonly', '\uFEFF\uFEFFkeep', input][i]))
+    }, { cacheBytes: 2 })
+  }
+})
+
+test('withCsv handles early close, escaped work and failed opens', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in')
+  let called = false
+  const run = () => { called = true }
+  await assert.rejects(withCsv(src, run), { code: 'ENOENT' })
+  await writeFile(src, 'a')
+  await assert.rejects(withCsv(src, run, { delimiter: '"' }))
+  assert.equal(called, false)
+  assert.equal(await withCsv(src, async table => { await table.close(); return 7 }), 7)
+  let late
+  assert.equal(await withCsv(src, table => {
+    late = table.save(join(dir, 'out')).catch(error => error)
+    return 42
+  }), 42)
+  assert.match((await late).message, /Closed/)
+  assert.deepEqual(await readdir(dir), ['in'])
+})

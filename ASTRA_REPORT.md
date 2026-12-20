@@ -469,3 +469,19 @@ src 1018行、dist 47164 B（ともに増減0%）。npm test全5ファイル成�
   （import 込み、空行除外、従来は既定値＋try/finally＋pipeline＋wx、部分出力の削除なし）。
 - src 1018→1041行 (+2.26%)、dist 全体 47164→48074 B (+1.93%)。今回の上限は各 +5%。
 - 新規テストで編集後の保存、例外時の close、既存先、途中読込失敗の後始末、空出力を確認。
+
+## R34 — withCsv and save adversarial audit
+- No reproducible API bugs or discrepancies in the English and Japanese README claims.
+  Added five regression tests. No runtime or documentation changes needed.
+- Probed relative/absolute input aliases, ./ and ../, symlinks, hard links, trailing
+  slashes, existing files/directories, missing parent, mode 0555 (EACCES), long names,
+  bare cwd names, nested Unicode/spaces and a symlink followed by ../.
+- Same-target race published once (other EEXIST). Different targets retained separate
+  snapshots during insert/replace/delete/append edits, stream, rows and getRow.
+- Late strict bare quote and loose unclosed quote with append left no output or staging
+  directory. Compared raw invalid bytes, BOM-only append, exposed U+FEFF, and quoted
+  multiline UTF-8 with stream and expected bytes.
+- Exercised callback results, throws, self-close, unawaited save, save after close,
+  strict/cache/delimiter options, missing input and invalid options.
+- npm test once passed all 5 files (89 cases, up from 84). Node 24.22.1.
+  src 1041 → 1041 lines (+0%). dist 48074 → 48074 bytes (+0%).
