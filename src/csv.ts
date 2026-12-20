@@ -1,4 +1,4 @@
-import { Dialect, Bare, Quoted, Field, Record, checkEnd, invalid } from './dialect.js'
+import { BareTwo, QuotedTwo, Dialect, Bare, Quoted, Field, Record, checkEnd, invalid } from './dialect.js'
 import { Reader } from './source.js'
 
 export interface Span { index: number; start: number; end: number }
@@ -175,7 +175,21 @@ export class Locator {
               if (state !== loop) break
             }
           }
-          if (state >= Record) {
+          if (state >= BareTwo) {
+            if (state < Record) {
+              // The table already checked the lead byte. Only unrestricted
+              // two-continuation states can consume this pair directly.
+              if ((state === BareTwo || state === QuotedTwo) && i + 2 <= limit &&
+                  (data[i] & 0xc0) === 0x80 && (data[i+1] & 0xc0) === 0x80) {
+                state = state === BareTwo ? Bare : Quoted
+                i += 2
+                // E1..EC triples preserve that state. Leave restricted leads,
+                // invalid sequences and split characters to the table.
+                while (i + 3 <= limit && ((data[i] - 0xe1) >>> 0) < 12 &&
+                       (data[i+1] & 0xc0) === 0x80 && (data[i+2] & 0xc0) === 0x80) i += 3
+              }
+              continue
+            }
             if (state !== Record) {
               this.parsed += i
               invalid(state, count, base+i-1)

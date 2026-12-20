@@ -420,3 +420,28 @@ test('ASCII delimiter before a quoted newline across word and checkpoint boundar
     }
   }
 })
+
+test('strict UTF-8 runs resume in bare and quoted fields and retain exact error offsets', async () => {
+  for (const quoted of [false, true]) {
+    const field = '😀' + '日本語'.repeat(28)
+    const prefix = Buffer.from('ok\n' + (quoted ? '"' : '') + field)
+    for (const [tail, bad] of [
+      [Buffer.from(quoted ? '\n続き",x\n' : ',x\n'), -1],
+      [[0xe3, 0x80, 10], 2], [[0xe3, 34, 0x80], 1],
+      [[0xed, 0xa0, 0x80], 1], [[0xe0, 0x9f, 0x80], 1], [[0xe3, 0x80], 2]
+    ]) {
+      const data = Buffer.concat([prefix, Buffer.from(tail)])
+      const table = new LazyTable({
+        size: data.length, read: async (o, n) => data.subarray(o, o + n)
+      }, { strict: true })
+      try {
+        if (bad < 0) {
+          assert.equal(await table.validate(), 2)
+          assert.deepEqual((await table.getRow(1)).cells, [field + (quoted ? '\n続き' : ''), 'x'])
+        } else {
+          await assert.rejects(table.validate(), fails('INVALID_UTF8', 1, prefix.length + bad))
+        }
+      } finally { await table.close() }
+    }
+  }
+})

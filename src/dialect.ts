@@ -3,6 +3,7 @@
 export const Field = 0, Bare = 256
 export const Quoted = 512, Closing = 768, AfterCR = 1024
 const BareUtf8 = 1280, QuotedUtf8 = BareUtf8 + 7 * 256
+export const BareTwo = BareUtf8 + 256, QuotedTwo = QuotedUtf8 + 256
 export const Record = 8192
 const BadQuote = Record + 1, BadSuffix = Record + 2, BadCR = Record + 3, BadUtf8 = Record + 4
 
