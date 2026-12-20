@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.2
+- Reject directory paths (trailing separator) in `save()` on Windows, where linking would otherwise succeed.
+
 ## 0.2.1
 - Re-resolve row positions when an edit lands during a failing row read, matching the strict-lookup behavior.
 
