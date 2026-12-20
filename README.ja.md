@@ -125,7 +125,7 @@ try {
 
 ## リポジトリ内のベンチマーク
 
-`npm run bench:dialect` は 32 MiB の既定・厳密モードでの取得と事前検査を比較します。`npm run bench:range` は 5 万行の追記、2,000 行の置換、8 MiB のファイルの連続取得を測定します。`npm run bench:final` は交互編集、5 万行の追記、64 MiB の実ファイルを測定します。メモリ上の走査と 2 万件の編集は `npm run review`、作業ディレクトリに最大 10 GiB を一時生成する測定は `npm run bench` です。下記の変数を 1 つだけ 1 にすると対象を絞れます。測定結果は ASTRA_REPORT.md にあります。
+`npm run bench:dialect` は 32 MiB の既定・厳密モードでの取得と事前検査を比較します。`npm run bench:range` は 5 万行の追記、2,000 行の置換、8 MiB のファイルの連続取得を測定します。`npm run bench:final` は交互編集、5 万行の追記、64 MiB の実ファイルを測定します。メモリ上の走査と 2 万件の編集は `npm run review`、作業ディレクトリに最大 10 GiB を一時生成する測定は `npm run bench` です。下記の変数を 1 つだけ 1 にすると対象を絞れます。
 
 - `SMALL_ONLY` — 64 MiB の出力とアクセス傾向比較
 - `EXPORT_ONLY` — 64 MiB の出力

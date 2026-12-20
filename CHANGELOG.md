@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+- Re-resolve row positions when an edit lands during a failing strict lookup, instead of returning the old row's syntax error.
 - Add Node.js `withCsv(path, fn, options?)` for automatic close and `table.save(path)` for publishing complete snapshots to new files via hard links.
 - Speed up bulk insertions and deletions by initializing both child references when creating AVL nodes.
 - Speed up decoding of quoted CSV fields followed immediately by a delimiter.

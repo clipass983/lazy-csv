@@ -131,7 +131,13 @@ export class TableCore {
         const target = this.edits.resolve(n)
         if (typeof target !== 'number') return { id: target.id, cells: [...target.cells] }
         const revision = this.revision
-        const span = await this.locator.find(target, signal)
+        let span
+        try {
+          span = await this.locator.find(target, signal)
+        } catch (error) {
+          if (revision !== this.revision && this.edits.resolve(n) !== target) continue
+          throw error
+        }
         signal?.throwIfAborted()
         if (revision !== this.revision && this.edits.resolve(n) !== target) continue
         if (!span) {

@@ -125,7 +125,7 @@ Defaults are `indexBudgetBytes = 8388608`, `cacheBytes = 65536`, `recentRows = 0
 
 ## Benchmarks in the repository
 
-Use `npm run bench:dialect` for a 32 MiB comparison of default reads, strict reads and validation. Use `npm run bench:range` for 50,000 appends, 2,000 replacements and sequential reads from an 8 MiB file. Run `npm run bench:final` for interleaved edits, 50,000 appends and a 64 MiB real file. Use `npm run review` for in-memory scanning and 20,000 edits. `npm run bench` temporarily creates up to 10 GiB in the working directory. Set one variable to 1 to select a subset. See ASTRA_REPORT.md for measurements.
+Use `npm run bench:dialect` for a 32 MiB comparison of default reads, strict reads and validation. Use `npm run bench:range` for 50,000 appends, 2,000 replacements and sequential reads from an 8 MiB file. Run `npm run bench:final` for interleaved edits, 50,000 appends and a 64 MiB real file. Use `npm run review` for in-memory scanning and 20,000 edits. `npm run bench` temporarily creates up to 10 GiB in the working directory. Set one variable to 1 to select a subset.
 
 - `SMALL_ONLY` — 64 MiB export and access patterns
 - `EXPORT_ONLY` — 64 MiB export

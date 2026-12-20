@@ -207,6 +207,16 @@ test('failed strict scan counts examined bytes but does not commit bad checkpoin
   assert.equal(t.stats().indexedRows,1)
 })
 
+test('edit during a failing strict lookup re-resolves the row position',async()=>{
+  const t=source('a\nb"',{cacheBytes:2})
+  const id=(await t.getRow(0)).id
+  const pending=t.getRow(1)
+  await Promise.resolve()
+  t.insertBefore(id,['x'])
+  assert.deepEqual((await pending).cells,['a'])
+  await t.close()
+})
+
 test('strict preflight counts original records, reuses the index and ignores edits',async()=>{
   const input='\uFEFFa;b\r\n"'+('abc\n'.repeat(10000))+'";t\r\nlast;'
   const t=source(input,{delimiter:';',cacheBytes:50,indexBudgetBytes:120,maxRowBytes:12})
