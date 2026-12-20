@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.3
 - Support cooperative cancellation with `getRow(n, { signal })` in Node.js and browsers.
 
 ## 0.2.2
