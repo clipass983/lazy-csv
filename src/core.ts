@@ -84,8 +84,9 @@ export class TableCore {
     if (this.closing) throw Error('Closed table')
   }
 
-  async getRow(n: number): Promise<Row> {
-    const row = await this.lookup(n)
+  async getRow(n: number, { signal }: { signal?: AbortSignal } = {}): Promise<Row> {
+    const row = await this.lookup(n, signal)
+    signal?.throwIfAborted()
     if (!row) throw RangeError('Row out of range')
     return row
   }
@@ -135,8 +136,9 @@ export class TableCore {
         try {
           span = await this.locator.find(target, signal)
         } catch (error) {
-          if (revision !== this.revision && this.edits.resolve(n) !== target) continue
-          throw error
+          if (revision === this.revision || this.edits.resolve(n) === target) throw error
+          signal?.throwIfAborted()
+          continue
         }
         signal?.throwIfAborted()
         if (revision !== this.revision && this.edits.resolve(n) !== target) continue
@@ -154,9 +156,11 @@ export class TableCore {
         try {
           data = await this.reader.row(span.start, span.end, signal)
         } catch (error) {
-          if (revision !== this.revision && this.edits.resolve(n) !== target) continue
-          throw error
+          if (revision === this.revision || this.edits.resolve(n) === target) throw error
+          signal?.throwIfAborted()
+          continue
         }
+        signal?.throwIfAborted()
         if (revision !== this.revision && this.edits.resolve(n) !== target) continue
         // Replacements do not increment the position revision.
         const replacement = this.edits.replacement(span)

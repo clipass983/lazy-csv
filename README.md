@@ -45,7 +45,7 @@ export async function edit(file, destination) {
 }
 ```
 
-`BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`. Output is pulled on demand. Cancel the reader if stopping early. **Tested with File, Blob and Web Streams on Node.js. Bundled with Bun for the browser target. Real browsers remain untested.**
+`BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`. Output is pulled on demand. Cancel the reader if stopping early. **Tested with File, Blob and Web Streams on Node.js. Bundled with Bun for the browser target. All 8 real-browser checks passed.**
 
 ## From a checkout
 
@@ -87,6 +87,7 @@ try {
 ## Rows and output
 
 - `getRow(n)` uses zero-based positions after edits, including the header. Out-of-range requests reject with RangeError. Pass the issued ID object back to the same table. Compare original rows by `id.start` and inserted rows by `id.added`. Do not clone IDs.
+- Pass an optional AbortSignal with `getRow(n, { signal })`. Cancellation rejects with `signal.reason` when checked at dequeue, between reads, before retry or before returning a row. It cannot skip the queue or interrupt a pending read or synchronous parsing.
 - Edits are synchronous and take one or more string cells. Both insertion methods return editable, deletable IDs. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
 - `stream()` captures a snapshot at call time and returns a Node Readable or a browser `ReadableStream<Uint8Array>`. Unedited ranges retain their bytes. Saving requires writing the whole result to a separate destination. Keep the input immutable. Row reads are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering. Finish or cancel streams before calling `await table.close()`. Closing drains accepted row requests and active input reads, and rejects new row requests, edits and streams.

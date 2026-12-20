@@ -167,3 +167,87 @@ for (const [action, expected] of [['deleteRow','def'], ['insertBefore','new'], [
     await t.close()
   })
 }
+
+test('getRow cancellation covers cached, inserted, invalid and empty positions',async()=>{
+  const c=new AbortController(), reason={stop:true}
+  const t=table('a\n',{recentRows:1})
+  assert.equal(t.getRow.length,1)
+  const {id}=await t.getRow(0)
+  c.abort(reason)
+  await assert.rejects(t.getRow(0,c),e=>e===reason)
+  await assert.rejects(t.getRow(-1,c),e=>e===reason)
+  await assert.rejects(t.getRow(-1,{}),RangeError)
+  t.insertBefore(id,['added'])
+  await assert.rejects(t.getRow(0,c),e=>e===reason)
+  const late=new AbortController()
+  const pending=t.getRow(0,late)
+  queueMicrotask(()=>late.abort(reason))
+  await assert.rejects(pending,e=>e===reason)
+  await t.close()
+  const empty=openBlob(new Blob([]))
+  assert.equal(empty.getRow.length,1)
+  await assert.rejects(empty.getRow(0,c),e=>e===reason)
+  await assert.rejects(empty.getRow(0,new AbortController()),RangeError)
+  await empty.close()
+})
+
+test('getRow with a live signal preserves byte limits, editable IDs and strict errors',async()=>{
+  const {RowTooLargeError,CsvSyntaxError}=await import('lazy-csv')
+  const {signal}=new AbortController()
+  const t=table('a\nbb\n"bad',{maxRowBytes:2,strict:true})
+  assert.deepEqual((await t.getRow(0,{signal})).cells,['a'])
+  await assert.rejects(t.getRow(1,{signal}),e=>{
+    assert.ok(e instanceof RowTooLargeError)
+    t.replaceRow(e.id,['fixed'])
+    return true
+  })
+  assert.deepEqual((await t.getRow(1,{signal})).cells,['fixed'])
+  await assert.rejects(t.getRow(2,{signal}),CsvSyntaxError)
+  await t.close()
+})
+
+for(const phase of ['seek','decode']) for(const fail of [false,true]) {
+  for(const mode of ['abort','retry',...(fail?['current']:[])]) {
+    test(`getRow ${phase} with ${fail?'failure':'bytes'}: ${mode}`,async()=>{
+      const data=Buffer.from('abc\ndef\n')
+      const entered=Promise.withResolvers(), release=Promise.withResolvers()
+      const failure=Error('read failed'), reason=Error('cancelled')
+      let armed=false, reads=0, closes=0
+      const t=new LazyTable({size:data.length,async read(p){
+        if(armed && ++reads===1){
+          entered.resolve(p)
+          await release.promise
+          if(fail) throw failure
+        }
+        return data.subarray(p,p+1)
+      },close(){closes++}},{cacheBytes:1,recentRows:2})
+      const {id}=await t.getRow(0)
+      armed=true
+      const n=phase==='seek'?1:0
+      const active=new AbortController(), queued=new AbortController()
+      const pending=t.getRow(n,{signal:active.signal})
+      assert.equal(await entered.promise,n?4:0)
+      const waiting=t.getRow(2,{signal:queued.signal})
+      const follower=t.getRow(0)
+      queued.abort(reason)
+      if(mode!=='current'){
+        const added=t.insertBefore(id,['new'])
+        t.replaceRow(added,['inserted'])
+        t.replaceRow(id,['original'])
+      }else t.replaceRow(id,['original'])
+      if(mode!=='retry') active.abort(reason)
+      const closing=t.close()
+      assert.equal(t.close(),closing)
+      await assert.rejects(t.getRow(0,queued),/Closed table/)
+      assert.equal(closes,0)
+      release.resolve()
+      if(mode==='retry') assert.deepEqual((await pending).cells,[n?'original':'inserted'])
+      else await assert.rejects(pending,e=>e===(mode==='current'?failure:reason))
+      await assert.rejects(waiting,e=>e===reason)
+      assert.deepEqual((await follower).cells,[mode==='current'?'original':'inserted'])
+      await closing
+      assert.equal(reads,mode==='retry' && !fail?4:1)
+      assert.equal(closes,1)
+    })
+  }
+}

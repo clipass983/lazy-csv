@@ -45,7 +45,7 @@ export async function edit(file, destination) {
 }
 ```
 
-`BlobSource` は要求された範囲だけを slice します。`new LazyTable(new BlobSource(file), options)` も使えます。出力は読み手の要求に応じて進みます。中断する場合は reader を cancel してください。**Node.js 上の File、Blob、Web Streams で検証済みです。Bun でブラウザ向けにバンドルしました。実ブラウザでの動作は未検証です。**
+`BlobSource` は要求された範囲だけを slice します。`new LazyTable(new BlobSource(file), options)` も使えます。出力は読み手の要求に応じて進みます。中断する場合は reader を cancel してください。**Node.js 上の File、Blob、Web Streams で検証済みです。Bun でブラウザ向けにバンドルしました。実ブラウザでの検証は全8件に合格しました。**
 
 ## ソースから実行
 
@@ -87,6 +87,7 @@ try {
 ## 行と出力
 
 - `getRow(n)` はヘッダーを含む編集後の 0 始まりの位置を使います。範囲外は RangeError。ID は同じテーブルで発行されたオブジェクトをそのまま渡します。元行は `id.start`、追加行は `id.added` で比較できます。ID の複製はできません。
+- `getRow(n, { signal })` には任意で AbortSignal を渡せます。処理開始時、読み込みの合間、再試行前、行を返す前に中断を確認し、`signal.reason` で Promise を拒否します。順番待ちの短縮や、進行中の読み込み・同期解析の中断はできません。
 - 編集は同期的で、セルは 1 個以上の文字列です。どちらの挿入方法も再編集・削除できる ID を返します。`insertBefore` は挿入先グループの改行を引き継ぎ、なければ LF を使います。置換は元の終端改行を保ちます。
 - `appendRow` は空ファイルにも使え、読み込みを行いません。追加行を行番号で取得するときは元ファイルの末尾の確定が必要です。追記は元の終端 LF または CRLF を継承します。終端改行なしなら LF で区切り、最終行は改行なしです。末尾がデータの CR なら、その CR を保つため区切りを CRLF にします。
 - `stream()` は呼び出し時点の編集を反映し、Node では Readable、ブラウザ用入口では `ReadableStream<Uint8Array>` を返します。未編集範囲は元のバイトを保ちます。保存には別の出力先への全量書き出しが必要です。入力は変更しないでください。行取得は直列化されます。探索中の編集で指定位置の行が変わると、`getRow` はその位置を再確認します。取得完了後に編集し、全ストリームの終了またはキャンセル後に `await table.close()` を呼びます。close は受付済みの行取得と進行中の入力読込を待ち、新しい取得・編集・ストリーム作成を拒否します。

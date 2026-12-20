@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Support cooperative cancellation with `getRow(n, { signal })` in Node.js and browsers.
+
 ## 0.2.2
 - Reject directory paths (trailing separator) in `save()` on Windows, where linking would otherwise succeed.
 
