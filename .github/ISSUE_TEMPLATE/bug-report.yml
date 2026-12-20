@@ -1,0 +1,37 @@
+name: Bug report
+description: Report incorrect behavior, a crash, or corrupted output
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Expected behavior vs. actual behavior. Include the error message if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Smallest code snippet and CSV sample that triggers it. A few rows are enough — please do not attach private data.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: csv-characteristics
+    attributes:
+      label: CSV characteristics
+      description: Anything you know — file size, delimiter, quoting, line endings (LF/CRLF/CR), encoding, very long rows or fields. Leave blank if unsure.
+      placeholder: "e.g. 2 GiB, comma, quoted fields with embedded newlines, CRLF, UTF-8"
+  - type: input
+    id: version
+    attributes:
+      label: lazy-csv version
+      placeholder: "e.g. 0.2.1"
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Node.js version, or browser name/version and OS. Leave blank if unsure.
+      placeholder: "e.g. Node 22 on Linux / Chrome 131 on Windows"
