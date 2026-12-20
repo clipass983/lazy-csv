@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Keep reads small when decoding short indexed rows that cross a 4 KiB cache boundary.
 - Speed up edited CSV streams by reusing a single read for most line endings and encoding cells without an intermediate array.
 - Speed up bulk replacements by allocating per-row insertion lists only on first insertion.
 - Check strict UTF-8 runs across index checkpoints against single-byte reads, including exact error positions.

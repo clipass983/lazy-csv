@@ -76,7 +76,7 @@ export class Reader {
     result.set(first)
     let n = first.length
     while (n < result.length) {
-      const next = await this.at(start+n, false, signal)
+      const next = await this.at(start+n, end-start <= 4096, signal)
       signal?.throwIfAborted()
       const part = next.subarray(0, result.length-n)
       result.set(part,n)

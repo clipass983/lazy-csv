@@ -339,3 +339,15 @@ test('breaking a Node stream leaves concurrent and later snapshots readable', as
   assert.deepEqual(await buffer(table.stream()), Buffer.concat([bytes, Buffer.from('\nnew')]))
   await table.close()
 })
+
+test('indexed short row crossing a 4 KiB boundary keeps continuation reads compact',async()=>{
+  const input=Buffer.from('a'.repeat(3999)+'\n'+'b'.repeat(199)+'\n'+'c\n'.repeat(40000))
+  const t=new LazyTable({size:input.length,async read(offset,length){
+    return input.subarray(offset,offset+length)
+  }})
+  await t.getRow(40001)
+  const before=t.stats().bytesRead
+  assert.deepEqual((await t.getRow(1)).cells,['b'.repeat(199)])
+  assert.ok(t.stats().bytesRead-before<=3*4096)
+  await t.close()
+})
