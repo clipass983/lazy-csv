@@ -16,7 +16,11 @@ export class Reader {
   reads = 0
   private base = -1
   private cache: Uint8Array = new Uint8Array()
-  constructor(readonly source: Source, readonly block: number) {}
+  constructor(private readonly source: Source, readonly block: number, readonly size: number) {}
+
+  private checkSize() {
+    if (this.source.size !== this.size) throw Error('Source size changed')
+  }
 
   private closed = false
   private active = 0
@@ -31,6 +35,7 @@ export class Reader {
   async at(offset: number, compact = false, signal?: AbortSignal) {
     signal?.throwIfAborted()
     if (this.closed) throw Error('Closed table')
+    this.checkSize()
     const relative = offset - this.base
     if (relative >= 0 && relative < this.cache.length) return this.cache.subarray(relative)
     // Short indexed seeks share the same single cache slot as sequential reads.
@@ -45,11 +50,12 @@ export class Reader {
   }
 
   private async load(base: number, offset: number, width: number, signal?: AbortSignal) {
-    const length = Math.min(width, this.source.size - base)
+    const length = Math.min(width, this.size - base)
     const data = new Uint8Array(length)
     for (let n = 0; n < length;) {
       const part = await this.source.read(base + n, length - n)
       this.reads++
+      this.checkSize()
       if (arrayKind.call(part) !== 'Uint8Array' || !part.length || part.length > length - n) throw Error('Invalid source read')
       data.set(part, n)
       this.bytesRead += part.length

@@ -382,3 +382,26 @@ test('bare scan consumes a transition on the last byte of a short read exactly o
     }
   }
 })
+
+test('changing Source.size during a read rejects without committing the block', async () => {
+  for (const size of [2, 6]) {
+    const bytes = Buffer.from('a\nb\nc\n')
+    let change = true
+    const input = {
+      size: 4,
+      async read(offset, length) {
+        if (change) this.size = size
+        return bytes.subarray(offset, offset + length)
+      }
+    }
+    const table = new LazyTable(input, { cacheBytes: 2, strict: true })
+    await assert.rejects(table.validate(), /Source size changed/)
+    assert.equal(table.stats().indexedBytes, 0)
+    await assert.rejects(buffer(table.stream()), /Source size changed/)
+    change = false
+    input.size = 4
+    assert.deepEqual((await table.getRow(1)).cells, ['b'])
+    assert.equal(await table.validate(), 2)
+    await table.close()
+  }
+})

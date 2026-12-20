@@ -65,13 +65,14 @@ export class TableCore {
     indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0,
     maxRowBytes = Number.MAX_SAFE_INTEGER, delimiter, strict
   }: Options = {}) {
-    for (const n of [source.size, indexBudgetBytes, cacheBytes, recentRows, maxRowBytes])
+    const size = source.size
+    for (const n of [size, indexBudgetBytes, cacheBytes, recentRows, maxRowBytes])
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid size')
     if (!cacheBytes) throw RangeError('Empty cache')
     this.dialect = new Dialect(delimiter, strict)
     this.maxRowBytes = maxRowBytes
-    this.reader = new Reader(source, cacheBytes)
-    this.locator = new Locator(this.reader, source.size, indexBudgetBytes, recentRows, this.dialect)
+    this.reader = new Reader(source, cacheBytes, size)
+    this.locator = new Locator(this.reader, size, indexBudgetBytes, recentRows, this.dialect)
   }
 
   stats() {
@@ -183,7 +184,7 @@ export class TableCore {
   protected chunks(): AsyncGenerator<Uint8Array, void> {
     this.check()
     const { groups, tail } = this.edits.snapshot()
-    const { reader, locator, dialect } = this, size = reader.source.size
+    const { reader, locator, dialect } = this, size = reader.size
     if (!groups.length && !tail.length) return locator.range(0, size)
     async function ending(end: number) {
       if (!end || (await reader.at(end-1))[0] !== 10) return ''
