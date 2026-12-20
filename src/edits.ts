@@ -108,7 +108,7 @@ function rotateRight(node: Shift) {
 }
 
 function adjust(node: Shift | undefined, group: Group): Shift {
-  if (!node) return update({ group, height: 1, delta: 0 })
+  if (!node) return update({ group, left: undefined, right: undefined, height: 1, delta: 0 })
   if (group === node.group) return update(node)
   if (group.span.index < node.group.span.index) node.left = adjust(node.left, group)
   else node.right = adjust(node.right, group)
