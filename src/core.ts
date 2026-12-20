@@ -187,8 +187,10 @@ export class TableCore {
     const { reader, locator, dialect } = this, size = reader.size
     if (!groups.length && !tail.length) return locator.range(0, size)
     async function ending(end: number) {
-      if (!end || (await reader.at(end-1))[0] !== 10) return ''
-      return end >= 2 && (await reader.at(end-2))[0] === 13 ? '\r\n' : '\n'
+      if (!end) return ''
+      const bytes = await reader.at(Math.max(0, end-2))
+      const last = end === 1 ? bytes[0] : bytes[1] ?? (await reader.at(end-1))[0]
+      return last !== 10 ? '' : bytes[0] === 13 ? '\r\n' : '\n'
     }
     async function* output() {
       let cursor = 0

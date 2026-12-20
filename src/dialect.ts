@@ -93,7 +93,13 @@ export class Dialect {
   }
 
   encode(cells: readonly string[]) {
-    return cells.map(s => !s || s.includes(this.delimiter) || /["\r\n]/.test(s) || s.startsWith('\uFEFF')
-      ? '"' + s.replaceAll('"','""') + '"' : s).join(this.delimiter)
+    let row = ''
+    for (let i = 0; i < cells.length; i++) {
+      const s = cells[i]
+      if (i) row += this.delimiter
+      row += !s || s.includes(this.delimiter) || /["\r\n]/.test(s) || s.startsWith('\uFEFF')
+        ? '"' + s.replaceAll('"','""') + '"' : s
+    }
+    return row
   }
 }
