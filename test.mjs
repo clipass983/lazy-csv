@@ -348,3 +348,21 @@ test('deletions only need the original line ending when inserting before them', 
   assert.equal(await text(t.stream()), 'new\r\nc\r\nlast')
   await t.close()
 })
+
+test('word scans preserve field starts, record boundaries and strict error offsets', async () => {
+  const prefix = ('a'.repeat(63)+'\n').repeat(63)
+  const t = table(prefix+'b'.repeat(63)+',"x\ny"\nlast',4096,64)
+  assert.deepEqual((await t.getRow(64)).cells,['last'])
+  assert.deepEqual((await t.getRow(63)).cells,['b'.repeat(63),'x\ny'])
+  assert.deepEqual((await t.getRow(31)).cells,['a'.repeat(63)])
+  await t.close()
+
+  for (let lane=0;lane<4;lane++) {
+    const bytes = Buffer.from('abc;"x\ny"\r\n'+'z'.repeat(4085+lane)+'!'.repeat(4096))
+    bytes[4096+lane] = 0xff
+    const strict = new LazyTable({size:bytes.length,async read(p,n){return bytes.subarray(p,p+n)}},
+      {delimiter:';',strict:true})
+    await assert.rejects(strict.validate(),{code:'INVALID_UTF8',rowIndex:1,byteOffset:4096+lane})
+    await strict.close()
+  }
+})

@@ -134,6 +134,8 @@ export class Locator {
       const data = await this.reader.at(pos, compact, signal)
       signal?.throwIfAborted()
       const base = pos
+      const words = data.length >= 4096 && !(data.byteOffset & 3)
+        ? new Uint32Array(data.buffer, data.byteOffset, data.length >>> 2) : undefined
       let i = 0
       while (i < data.length && !result) {
         if (pos === next) {
@@ -147,6 +149,22 @@ export class Locator {
         // Hoist checkpoint and EOF tests out of the per-byte loop.
         const limit = Math.min(data.length, next - base)
         while (i < limit) {
+          // ASCII 35..127 excludes quotes, CR, LF and UTF-8 sequences.
+          // Only the last byte can affect whether the next field starts here.
+          if (words && state <= Bare && !(i & 3)) {
+            const from = i
+            while (i + 4 <= limit) {
+              const word = words[i >>> 2]
+              // A high bit flags non-ASCII or a byte below 35 after subtraction.
+              // The first borrowing byte already disqualifies the entire word.
+              if ((word | (word - 0x23232323)) & 0x80808080) break
+              i += 4
+            }
+            if (i !== from) {
+              state = transitions[Bare + data[i-1]]
+              if (i === limit) break
+            }
+          }
           state = transitions[state + data[i++]]
           // Consecutive Bare or Quoted self-loops need no dependency on the previous
           // lookup. Keep the dialect table authoritative, even for UTF-8.
