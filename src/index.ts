@@ -1,10 +1,24 @@
-import { open } from 'node:fs/promises'
+import { dirname, isAbsolute, sep } from 'node:path'
+import { link, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { TableCore, type Options } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
 export class LazyTable extends TableCore {
+  async save(path: string): Promise<void> {
+    const data = this.chunks()
+    if (!isAbsolute(path)) path = process.cwd() + sep + path
+    const dir = await mkdtemp(dirname(path) + sep + '.lazy-csv-')
+    const temp = dir + sep + 'output'
+    try {
+      await writeFile(temp, data, { flag: 'wx' })
+      await link(temp, path)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
   stream(): Readable {
     return Readable.from(this.chunks(), { objectMode: false })
   }
@@ -27,5 +41,14 @@ export async function openCsv(path: string, options?: Options) {
   } catch (error) {
     await file.close()
     throw error
+  }
+}
+
+export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Promise<T>, options?: Options) {
+  const table = await openCsv(path, options)
+  try {
+    return await run(table)
+  } finally {
+    await table.close()
   }
 }

@@ -4,41 +4,26 @@
 
 Node.js 22 以降またはブラウザ向け API で UTF-8 CSV をバイト範囲ごとに読み込み、編集するライブラリ。ESM、実行時依存なし。MIT © 2026 clipasu。
 
-## ソースから実行
+## はじめに
 
-```sh
-npm ci
-npm test
-npm run example
-```
+`npm install lazy-csv` で導入します。通常は既定値で十分です。ブラウザでは下の例のように `lazy-csv/browser` を使います。
 
-ソースや Git からの導入時は prepare が `npm run build` を実行します。この段階では開発依存とライフサイクルスクリプトを有効にしてください。
-
-## Node.js の使用例（既定値）
-
-`openCsv` にディレクトリを指定すると `EISDIR` で失敗します。
+### Node.js
 
 ```js
-import { openCsv } from 'lazy-csv'
-import { pipeline } from 'node:stream/promises'
-import { createWriteStream } from 'node:fs'
+import { withCsv } from 'lazy-csv'
 
-const table = await openCsv('large.csv', {
-  indexBudgetBytes: 8 * 1024 * 1024,
-  cacheBytes: 65536,
-  recentRows: 0
-})
-try {
-  const row = await table.getRow(10)
-  table.replaceRow(row.id, ['Tokyo', '42'])
-  const extra = table.insertBefore(row.id, ['大阪', '3'])
-  table.deleteRow(extra)
+await withCsv('large.csv', async table => {
   table.appendRow(['Kyoto', '7'])
-  await pipeline(table.stream(), createWriteStream('edited.csv', { flags: 'wx' }))
-} finally {
-  await table.close()
-}
+  await table.save('edited.csv')
+})
 ```
+
+`withCsv(path, fn, options?)` はコールバックの結果を返し、例外時もテーブルを閉じます。読み書きはコールバック内で await してください。手動管理には `openCsv` を使います。
+
+Node 専用の `save(path)` は呼び出し時点の内容を新規ファイルに保存し、テーブルは閉じません。入力を含む既存パスには上書きしません。出力先と同じディレクトリで一時ファイルを書き終えてからハードリンクで公開するため、ハードリンク非対応の環境では失敗します。強制終了や後片付けの失敗で一時ディレクトリが残ることがあります。公開後の削除エラーでも Promise は reject します。
+
+`openCsv` にディレクトリを指定すると `EISDIR` で失敗します。
 
 ## ブラウザ用の入口
 
@@ -48,7 +33,7 @@ try {
 import { openBlob } from 'lazy-csv/browser'
 
 export async function edit(file, destination) {
-  const table = openBlob(file, { cacheBytes: 65536 })
+  const table = openBlob(file)
   try {
     table.appendRow(['Kyoto', '7'])
     await table.stream().pipeTo(destination)
@@ -59,6 +44,16 @@ export async function edit(file, destination) {
 ```
 
 `BlobSource` は要求された範囲だけを slice します。`new LazyTable(new BlobSource(file), options)` も使えます。出力は読み手の要求に応じて進みます。中断する場合は reader を cancel してください。**Node.js 上の File、Blob、Web Streams で検証済みです。Bun でブラウザ向けにバンドルしました。実ブラウザでの動作は未検証です。**
+
+## ソースから実行
+
+```sh
+npm ci
+npm test
+npm run example
+```
+
+ソースや Git からの導入時は prepare が `npm run build` を実行します。この段階では開発依存とライフサイクルスクリプトを有効にしてください。
 
 ## 行範囲の取得と元行サイズの上限
 
@@ -121,6 +116,8 @@ try {
 - **エラー位置**。両方の入口で `CsvSyntaxError` と型 `CsvErrorCode` を公開します。最初に検出した問題の元の論理行番号 `rowIndex` と BOM を含む絶対バイト位置 `byteOffset` はともに 0 始まりです。コードは `BARE_QUOTE`、`AFTER_QUOTE`、`BARE_CR`、`INVALID_UTF8`、`UNCLOSED_QUOTE` です。位置は違反を検出したバイト（単独 CR はその CR）、EOF で文字や引用が途切れた場合はファイルサイズです。
 
 ## リソースと制約
+
+既定値は`indexBudgetBytes = 8388608`, `cacheBytes = 65536`, `recentRows = 0` です。
 
 - `indexBudgetBytes` は上限です。固定索引に最低 24 バイト、要求する直近行 1 件につき 24 バイトを確保できる値にします。固定索引は予算上の 24 バイトにつき実際の配列を 17 バイト使用します。固定索引の最小間隔は 64 バイトです。直近行の枠数はファイルのバイト数を上限とします。`stats()` は実際の索引配列のバイト数、読込量、走査量、索引済み元行数などを返します。`cacheBytes` を上限に 1 ブロックを保持します。索引間隔が 2 KiB 以下で索引済み範囲を再走査するとき、または 4 KiB 以下の元行をデコードするときは、キャッシュミス時の読込単位が最大 4 KiB です。
 - 取得行、出力用の編集差分、スナップショット、一時バッファは別途メモリを使います。挿入・削除による位置の変化は AVL 木で管理します。挿入行・追記行の置換は ID から直接検索します。各グループ内の追加行は最大 256 行ずつに分割し、途中の挿入・削除では対象ブロック内の行を移動し、後続ブロックの開始位置を更新します。巨大な単一行は実行環境の配列・文字列上限に達し得ます。永続索引と入力の同時変更には非対応です。

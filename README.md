@@ -4,41 +4,26 @@
 
 Read and edit UTF-8 CSV by byte range on Node.js 22+ or via the browser API. ESM, no runtime dependencies. MIT © 2026 clipasu.
 
-## From a checkout
+## Quick start
 
-```sh
-npm ci
-npm test
-npm run example
-```
+Run `npm install lazy-csv`. The defaults work for typical files. For browsers, use `lazy-csv/browser` as shown below.
 
-The prepare script runs `npm run build` for source and Git installs. Keep dev dependencies and lifecycle scripts enabled for this step.
-
-## Node.js example with default settings
-
-`openCsv` rejects directory paths with `EISDIR`.
+### Node.js
 
 ```js
-import { openCsv } from 'lazy-csv'
-import { pipeline } from 'node:stream/promises'
-import { createWriteStream } from 'node:fs'
+import { withCsv } from 'lazy-csv'
 
-const table = await openCsv('large.csv', {
-  indexBudgetBytes: 8 * 1024 * 1024,
-  cacheBytes: 65536,
-  recentRows: 0
-})
-try {
-  const row = await table.getRow(10)
-  table.replaceRow(row.id, ['Tokyo', '42'])
-  const extra = table.insertBefore(row.id, ['大阪', '3'])
-  table.deleteRow(extra)
+await withCsv('large.csv', async table => {
   table.appendRow(['Kyoto', '7'])
-  await pipeline(table.stream(), createWriteStream('edited.csv', { flags: 'wx' }))
-} finally {
-  await table.close()
-}
+  await table.save('edited.csv')
+})
 ```
+
+`withCsv(path, fn, options?)` returns the callback result and closes the table even on error. Await all I/O inside the callback. Use `openCsv` for manual lifetime control.
+
+Node-only `save(path)` saves a snapshot taken at call time and leaves the table open. It never overwrites an existing path, including the input. It writes a temporary file in the destination directory and publishes it only when complete, requiring hard-link support. A crash or cleanup failure can leave a temporary directory. Cleanup errors reject the promise even if publication succeeded.
+
+`openCsv` rejects directory paths with `EISDIR`.
 
 ## Browser entry point
 
@@ -48,7 +33,7 @@ Use `lazy-csv/browser` with a tool that resolves package subpaths. The synchrono
 import { openBlob } from 'lazy-csv/browser'
 
 export async function edit(file, destination) {
-  const table = openBlob(file, { cacheBytes: 65536 })
+  const table = openBlob(file)
   try {
     table.appendRow(['Kyoto', '7'])
     await table.stream().pipeTo(destination)
@@ -59,6 +44,16 @@ export async function edit(file, destination) {
 ```
 
 `BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`. Output is pulled on demand. Cancel the reader if stopping early. **Tested with File, Blob and Web Streams on Node.js. Bundled with Bun for the browser target. Real browsers remain untested.**
+
+## From a checkout
+
+```sh
+npm ci
+npm test
+npm run example
+```
+
+The prepare script runs `npm run build` for source and Git installs. Keep dev dependencies and lifecycle scripts enabled for this step.
 
 ## Read a range and cap source row size
 
@@ -121,6 +116,8 @@ try {
 - **Diagnostics**. Both entry points export `CsvSyntaxError` and the type `CsvErrorCode`. The first detected issue reports a zero-based original logical `rowIndex` and absolute `byteOffset` including any BOM. Codes are `BARE_QUOTE`, `AFTER_QUOTE`, `BARE_CR`, `INVALID_UTF8` and `UNCLOSED_QUOTE`. The offset identifies the offending byte (the CR for a lone CR), or the file size for an incomplete sequence or missing closing quote at EOF.
 
 ## Resources and limits
+
+Defaults are `indexBudgetBytes = 8388608`, `cacheBytes = 65536`, `recentRows = 0`.
 
 - `indexBudgetBytes` is a ceiling. Reserve at least one 24-byte fixed checkpoint plus 24 bytes per requested recent row. Each fixed checkpoint uses 17 bytes of array storage within its 24-byte budget. Checkpoints are at least 64 bytes apart. Recent entries are capped by file size in bytes. `stats()` reports actual index array bytes, bytes read, bytes scanned and original rows indexed. One block of at most `cacheBytes` is cached. On cache misses, reads use blocks of at most 4 KiB when rescanning indexed data with a stride of at most 2 KiB or decoding a source row of at most 4 KiB.
 - Individual rows, edit history retained for output, snapshots and temporary buffers need additional memory. An AVL tree tracks structural edits. Replacement looks up inserted and appended rows directly by ID. Each group stores added rows in blocks of up to 256. Interior insertions and deletions move rows locally and update subsequent block offsets. A single huge row can exceed array or string limits. No persistent index or concurrent input changes.

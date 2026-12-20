@@ -382,3 +382,60 @@ test('first insertions stay local to their replacement groups and tables', async
   await a.close()
   await b.close()
 })
+
+import { withCsv } from 'lazy-csv'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+test('withCsv forwards options, waits for save and closes on success and failure', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in'), out = join(dir, 'out')
+  await writeFile(src, 'a;b\n')
+  let current
+  const result = await withCsv(src, async table => {
+    current = table
+    const row = await table.getRow(0)
+    table.replaceRow(row.id, ['x;y', 'z'])
+    const saving = table.save(out)
+    table.appendRow(['later'])
+    await saving
+    return row.cells
+  }, { delimiter: ';' })
+  assert.deepEqual(result, ['a','b'])
+  assert.equal(await readFile(out, 'utf8'), '"x;y";z\n')
+  assert.throws(() => current.stream(), /Closed/)
+  for (const path of [src, out]) {
+    await assert.rejects(withCsv(src, table => {
+      current = table
+      return table.save(path)
+    }), { code: 'EEXIST' })
+    await assert.rejects(current.save(path), /Closed/)
+  }
+  assert.equal(await readFile(src, 'utf8'), 'a;b\n')
+  assert.equal(await readFile(out, 'utf8'), '"x;y";z\n')
+  await assert.rejects(withCsv(src, table => {
+    current = table
+    throw Error('stop')
+  }), /stop/)
+  assert.throws(() => current.stream(), /Closed/)
+  assert.deepEqual((await readdir(dir)).sort(), ['in','out'])
+})
+
+test('save cleans up after a partial read failure and supports empty output', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'out')
+  const broken = new LazyTable({ size: 200000, async read(p,n) {
+    if (p) throw Error('broken source')
+    return Buffer.alloc(n, 65)
+  }})
+  await assert.rejects(broken.save(path), /broken source/)
+  await broken.close()
+  assert.deepEqual(await readdir(dir), [])
+  const empty = table('')
+  await empty.save(path)
+  assert.equal(await readFile(path, 'utf8'), '')
+  await empty.close()
+})

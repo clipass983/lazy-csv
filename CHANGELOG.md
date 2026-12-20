@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Add Node.js `withCsv(path, fn, options?)` for automatic close and `table.save(path)` for publishing complete snapshots to new files via hard links.
 - Speed up bulk insertions and deletions by initializing both child references when creating AVL nodes.
 - Speed up decoding of quoted CSV fields followed immediately by a delimiter.
 - Keep reads small when decoding short indexed rows that cross a 4 KiB cache boundary.
