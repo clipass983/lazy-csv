@@ -1,3 +1,5 @@
 node_modules/
 dist/
 *.tgz
+ASTRA_REPORT.md
+docs/astra-report-history.md
