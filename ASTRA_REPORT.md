@@ -91,3 +91,11 @@ here and move detail to the history file only when it stops being current.
 - 両入口のexports、実行時の名前、dist宣言を照合。両エラークラス・CsvErrorCodeを含め公開漏れなし。NodeNext strictでNode用はDOMなし、browser用はNode型なしで利用側を検証。
 - 英日READMEの公開型・置換コストを修正。公開API変更なし。
 - 分割・併合をまたぐ順序、ID、置換、古いIDの拒否、編集前後の出力を回帰テストに追加。npm test全5ファイル成功。実ブラウザは対象外。
+
+## 第11ラウンド（最終監査）
+
+- Node / browser の公開入口、型宣言、英語 README の API・既定値・制限、CHANGELOG の変更点を照合。tsc --noEmit 成功。
+- 索引の再開と容量計算、短い読み取り、編集位置補正、追加行ブロックの分割・結合、出力時の検証をコード監査。重大な正しさ・性能・メモリの問題は見つからず。
+- Node 24.22.1 の Blob / Web Streams で編集後の再読を 60/60 件確認。strict 2 通り × cacheBytes 5 通り（1, 63, 64, 65, 4096）× BOM 有無 × 末尾改行 3 通り。先頭削除、挿入、空セル追加後に validate と全 4 行のセル一致を確認。
+- 修正対象がなく閲覧条件に従い日本語 README は未照合。実ブラウザは別途検証予定。性能・メモリの再計測なし。
+- 報告のみ追記。製品・テスト変更なしのため npm test は未実行。
