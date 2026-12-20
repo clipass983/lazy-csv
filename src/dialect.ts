@@ -1,6 +1,7 @@
 // Every parser state is the base offset of a 256-entry byte transition row.
 // A checkpoint can therefore preserve CSV, CRLF and UTF-8 state in one number.
-export const Field = 0, Bare = 256, Quoted = 512, Closing = 768, AfterCR = 1024
+export const Field = 0, Bare = 256
+const Quoted = 512, Closing = 768, AfterCR = 1024
 const BareUtf8 = 1280, QuotedUtf8 = BareUtf8 + 7 * 256
 export const Record = 8192
 const BadQuote = Record + 1, BadSuffix = Record + 2, BadCR = Record + 3, BadUtf8 = Record + 4
@@ -71,7 +72,7 @@ export function invalid(state: number, row: number, offset: number): never {
   throw new CsvSyntaxError('INVALID_UTF8', row, offset)
 }
 
-export function checkEnd(state: number, row: number, size: number, strict = true) {
+export function checkEnd(state: number, row: number, size: number, strict: boolean) {
   if (state === Quoted && !strict) throw SyntaxError('Unclosed quoted field')
   if (state === Quoted) throw new CsvSyntaxError('UNCLOSED_QUOTE', row, size)
   if (state === AfterCR) invalid(BadCR, row, size)
@@ -84,8 +85,7 @@ export class Dialect {
   readonly transitions: Uint16Array
 
   constructor(readonly delimiter = ',', readonly strict = false) {
-    if (typeof delimiter !== 'string' || delimiter.length !== 1 ||
-        delimiter === '"' || !/^[\t -~]$/.test(delimiter))
+    if (typeof delimiter !== 'string' || delimiter === '"' || !/^[\t -~]$/.test(delimiter))
       throw RangeError('Expected a tab or printable ASCII delimiter other than double quote')
     if (typeof strict !== 'boolean') throw TypeError('Expected boolean strict option')
     this.transitions = delimiter === ',' && !strict ? standard : makeTable(delimiter.charCodeAt(0), strict)

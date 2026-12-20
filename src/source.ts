@@ -74,7 +74,6 @@ export class Reader {
       signal?.throwIfAborted()
       const part = next.subarray(0, result.length-n)
       result.set(part,n)
-      signal?.throwIfAborted()
       n += part.length
     }
     return result

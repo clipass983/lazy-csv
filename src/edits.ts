@@ -136,10 +136,6 @@ export class Edits {
     return span
   }
 
-  private ordered() {
-    return Array.from(this.groups.values()).sort((a,b) => a.span.start - b.span.start)
-  }
-
   resolve(n: number): number | Added {
     let node = this.shifts
     while (node) {
@@ -186,8 +182,7 @@ export class Edits {
     const group = anchor && !('added' in anchor) ? this.original(anchor) : target?.group
     const list = group?.before ?? this.tail
     const id = Object.freeze({ added: ++this.serial })
-    const entry = list.insert(id, cells, group, target)
-    this.added.set(id, entry)
+    this.added.set(id, list.insert(id, cells, group, target))
     if (group) this.shifts = adjust(this.shifts, group)
     return id
   }
@@ -213,7 +208,8 @@ export class Edits {
 
   snapshot() {
     return {
-      groups: this.ordered().map(g => ({ ...g, before: g.before.snapshot() })),
+      groups: Array.from(this.groups.values()).sort((a,b) => a.span.start - b.span.start)
+        .map(g => ({ ...g, before: g.before.snapshot() })),
       tail: this.tail.snapshot()
     }
   }

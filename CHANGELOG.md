@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Remove redundant parser state and simplify internal edit and validation code.
 - Speed up insertion and deletion within large groups of added rows, including appended rows.
 - Clarify shared TypeScript exports and direct replacement by added row ID.
 - Reduce fixed checkpoint storage from 24 to 17 bytes while preserving the budget calculation and seek stride.

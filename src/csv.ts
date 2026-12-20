@@ -10,7 +10,6 @@ export class Locator {
   private stride: number
   private pos = 0
   private count = 0
-  private start = 0
   // Separate from the indexed frontier. These two scalars are always in
   // original coordinates, even when visible positions shift after edits.
   private following = -1
@@ -97,7 +96,7 @@ export class Locator {
       return { index, start: recent[slot+1], end: recent[slot+2] }
     }
     const extend = index >= this.count
-    let pos = this.pos, count = this.count, start = this.start, state = Field
+    let pos = this.pos, count = this.count, start = pos, state = Field
     // Frontier is committed only at complete record boundaries or EOF.
     if (!extend) {
       let lo = 0, hi = Math.ceil(pos / stride)
@@ -125,7 +124,7 @@ export class Locator {
       pos = 3
       this.parsed += 3
       if (size === 3) {
-        if (extend) this.pos = this.start = size
+        this.pos = size
         return undefined
       }
     }
@@ -163,12 +162,9 @@ export class Locator {
             }
             state = Field
             const end = base + i
-            if (count++ === index) {
-              result = { index, start, end }
-              start = end
-              break
-            }
+            if (count++ === index) result = { index, start, end }
             start = end
+            if (result) break
           }
         }
         pos = base + i
@@ -178,21 +174,19 @@ export class Locator {
     if (pos === size && start < size) {
       checkEnd(state, count, size, this.dialect.strict)
       if (count++ === index) result = { index, start, end: size }
-      start = size
     }
     if (extend) {
       this.pos = pos
-      this.start = start
       this.count = count
     }
     if (result) {
       this.following = index + 1
       this.boundary = result.end
-    }
-    if (recent.length && result) {
-      recent[slot] = index + 1
-      recent[slot+1] = result.start
-      recent[slot+2] = result.end
+      if (recent.length) {
+        recent[slot] = index + 1
+        recent[slot+1] = result.start
+        recent[slot+2] = result.end
+      }
     }
     return result
   }

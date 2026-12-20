@@ -60,7 +60,7 @@ export class TableCore {
   private closing?: Promise<void>
   private queue = Promise.resolve()
 
-  constructor(private source: Source, {
+  constructor(source: Source, {
     indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0,
     maxRowBytes = Number.MAX_SAFE_INTEGER, delimiter, strict
   }: Options = {}) {
@@ -183,7 +183,7 @@ export class TableCore {
   protected chunks(): AsyncGenerator<Uint8Array, void> {
     this.check()
     const { groups, tail } = this.edits.snapshot()
-    const { reader, locator, dialect } = this, size = this.source.size
+    const { reader, locator, dialect } = this, size = reader.source.size
     if (!groups.length && !tail.length) return locator.range(0, size)
     async function ending(end: number) {
       if (!end || (await reader.at(end-1))[0] !== 10) return ''
