@@ -97,14 +97,14 @@ const STR = {
     initial: "CSVを生成するか、ファイルを選んでください。",
     generating: "生成中", reading: "読み込み中", counting: "行数を確認中", stopped: "キャンセルしました",
     invalid: "範囲内の整数を入力してください。", empty: "ファイルが空です。", error: "エラー",
-    size: "ファイル", rows: "行数", read: "今回の読取量", index: "索引容量", time: "操作時間",
+    size: "ファイル", rows: "行数（見出し含む）", read: "今回の読取量", index: "索引容量", time: "操作時間（全体）",
     row: "行番号", edited: "変更済み",
     step1: "1. CSVを用意する", step2: "2. 行へ移動する", step3: "3. 結果",
-    naive: "通常（全件読み込み）", speedup: "通常の全件読み込みと比べて約{×}倍速い",
-    speedupSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得 {jump}。読取量はファイル全体の約1/{read}です。",
+    naive: "通常（全件読み込み・初回計測）", speedup: "通常の全件読み込みと比べて約{×}倍速い",
+    speedupSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得のみ {jump}。読取量はファイル全体の約1/{read}です。",
     measuring: "通常方式の時間を計測中…",
     firstAccess: "初回は索引を作りながら読むため、通常方式より時間がかかります",
-    firstAccessSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得 {jump}（索引作成込み）。「ランダムな行」など2回目以降の取得で速度比が出ます。"
+    firstAccessSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得のみ {jump}（索引作成込み）。「ランダムな行」など2回目以降の取得で速度比が出ます。"
   },
   en: {
     title: "lazy-csv demo — read and edit one row",
@@ -117,14 +117,14 @@ const STR = {
     initial: "Generate a CSV or choose a file to begin.",
     generating: "Generating", reading: "Reading", counting: "Counting rows", stopped: "Cancelled",
     invalid: "Enter a whole number within the row range.", empty: "The file is empty.", error: "Error",
-    size: "File", rows: "Rows", read: "Read this operation", index: "Index allocated", time: "Operation time",
+    size: "File", rows: "Rows (incl. header)", read: "Read this operation", index: "Index allocated", time: "Operation time (total)",
     row: "Row", edited: "Edit applied",
     step1: "1. Prepare a CSV", step2: "2. Jump to a row", step3: "3. Result",
-    naive: "Naive (read everything)", speedup: "About {×}× faster than reading the whole file",
-    speedupSub: "Naive {naive} (read and split everything) / this row fetch {jump}. Bytes read: about 1/{read} of the file.",
+    naive: "Naive (read everything, measured once)", speedup: "About {×}× faster than reading the whole file",
+    speedupSub: "Naive {naive} (read and split everything) / this row fetch alone {jump}. Bytes read: about 1/{read} of the file.",
     measuring: "Measuring the naive approach…",
     firstAccess: "The first fetch builds the index, so it is slower than the naive read",
-    firstAccessSub: "Naive {naive} (read and split everything) / this fetch {jump} (including index building). Fetch another row to see the speedup."
+    firstAccessSub: "Naive {naive} (read and split everything) / this fetch alone {jump} (including index building). Fetch another row to see the speedup."
   }
 };
 const $ = id => document.getElementById(id);
