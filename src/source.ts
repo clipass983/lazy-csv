@@ -67,6 +67,12 @@ export class Reader {
     return data.subarray(offset - base)
   }
 
+  async hasBom(offset: number, compact = false, signal?: AbortSignal) {
+    return this.size - offset >= 3 && (await this.at(offset, compact, signal))[0] === 239 &&
+      (await this.at(offset+1, compact, signal))[0] === 187 &&
+      (await this.at(offset+2, compact, signal))[0] === 191
+  }
+
   // Internal view for decoding. Never expose the cache itself to stream users.
   async row(start: number, end: number, signal?: AbortSignal) {
     const first = await this.at(start, end-start <= 4096, signal)

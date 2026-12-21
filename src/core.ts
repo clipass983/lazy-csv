@@ -112,6 +112,10 @@ export class TableCore {
     return task
   }
 
+  private shifted(n: number, revision: number, shift: number) {
+    return revision !== this.revision && this.edits.shiftAt(n) !== shift
+  }
+
   private lookup(n: number, signal?: AbortSignal): Promise<Row | undefined> {
     return this.enqueue(async () => {
       signal?.throwIfAborted()
@@ -124,36 +128,29 @@ export class TableCore {
         // the seek, then subtract the EOF count before applying the shift.
         const target = Math.min(n - shift, Number.MAX_SAFE_INTEGER)
         const revision = this.revision
-        let span
+        let span, id, data
         try {
           span = await this.locator.find(target, signal)
-        } catch (error) {
-          if (revision === this.revision || this.edits.shiftAt(n) === shift) throw error
           signal?.throwIfAborted()
-          continue
-        }
-        signal?.throwIfAborted()
-        if (revision !== this.revision && this.edits.shiftAt(n) !== shift) continue
-        if (!span) {
-          const row = this.edits.appended(n - this.locator.stats().indexedRows - shift)
-          if (!row) return undefined
-          return { id: row.id, cells: [...row.cells] }
-        }
-        const id = this.edits.issue(span)
-        const changed = this.edits.replacement(span)
-        if (changed) return { id, cells: [...changed] }
-        const bytes = span.end - span.start
-        if (bytes > this.maxRowBytes) throw new RowTooLargeError(id, bytes, this.maxRowBytes)
-        let data
-        try {
+          if (this.shifted(n, revision, shift)) continue
+          if (!span) {
+            const row = this.edits.appended(n - this.locator.stats().indexedRows - shift)
+            if (!row) return undefined
+            return { id: row.id, cells: [...row.cells] }
+          }
+          id = this.edits.issue(span)
+          const changed = this.edits.replacement(span)
+          if (changed) return { id, cells: [...changed] }
+          const bytes = span.end - span.start
+          if (bytes > this.maxRowBytes) throw new RowTooLargeError(id, bytes, this.maxRowBytes)
           data = await this.reader.row(span.start, span.end, signal)
         } catch (error) {
-          if (revision === this.revision || this.edits.shiftAt(n) === shift) throw error
+          if (!this.shifted(n, revision, shift)) throw error
           signal?.throwIfAborted()
           continue
         }
         signal?.throwIfAborted()
-        if (revision !== this.revision && this.edits.shiftAt(n) !== shift) continue
+        if (this.shifted(n, revision, shift)) continue
         // Replacements do not increment the position revision.
         const replacement = this.edits.replacement(span)
         if (replacement) return { id, cells: [...replacement] }
@@ -220,19 +217,17 @@ export class TableCore {
       // Deleting leading rows may expose a literal U+FEFF at byte zero.
       // Add a file BOM so a subsequent reader retains the cell byte sequence.
       async function* original(from: number, to: number) {
-        if (empty && from && to - from >= 3 &&
-            (await reader.at(from))[0] === 239 && (await reader.at(from+1))[0] === 187 &&
-            (await reader.at(from+2))[0] === 191) yield new Uint8Array([239,187,191])
+        if (empty && from && to - from >= 3 && await reader.hasBom(from))
+          yield new Uint8Array([239,187,191])
         empty = false
         yield* locator.range(from, to, tail.length > 0)
       }
       // Keep the BOM ahead of any insertion, even when the input is BOM-only.
       if (size >= 3 && (groups[0]?.span.start === 0 || (size === 3 && tail.length))) {
-        const prefix = await reader.row(0, 3)
-        if (decoder.decode(prefix) === '\uFEFF') {
+        if (await reader.hasBom(0, true)) {
           empty = false
           cursor = 3
-          yield prefix.slice()
+          yield new Uint8Array([239,187,191])
         }
       }
       let pending = ''

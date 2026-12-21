@@ -395,3 +395,69 @@ test('a cell getter closing the table prevents pending edits from committing', a
     await t.close()
   }
 })
+
+test('index allocation at slot and stride boundaries with recent rows', async () => {
+  for (const recentRows of [0, 1, 3]) {
+    const min = 24 * (recentRows + 1)
+    assert.throws(() => table('x', { recentRows, indexBudgetBytes: min - 1 }), RangeError)
+    for (const indexBudgetBytes of [min, min + 23, min + 24, 65536]) {
+      for (const size of [0, 1, 63, 64, 65, 127, 128, 129]) {
+        const t = table('\n'.repeat(size), { recentRows, indexBudgetBytes, strict: true })
+        const { stride, indexBytes } = t.stats()
+        assert.equal(indexBytes, 17 * Math.ceil(size / stride) + 24 * Math.min(size, recentRows))
+        assert.ok(indexBytes <= indexBudgetBytes)
+        assert.equal(await t.validate(), size)
+        if (size) await t.getRow(size - 1)
+        assert.equal(t.stats().indexBytes, indexBytes)
+        await t.close()
+      }
+    }
+  }
+})
+
+test('strict validation retries a split BOM or UTF-8 sequence after failure or cancellation', async () => {
+  const b = Buffer.from('\uFEFF' + 'a\n'.repeat(30) + '"猫"\n')
+  for (const offset of [1, 2, 65, 66]) for (const cancel of [true, false]) {
+    const ac = new AbortController(), reason = Error('interrupted')
+    let once = true
+    const t = new LazyTable({ size: b.length, async read(p) {
+      if (once && p === offset) {
+        once = false
+        if (!cancel) throw reason
+        ac.abort(reason)
+      }
+      return b.subarray(p, p+1)
+    } }, { strict: true, cacheBytes: 1 })
+    const pending = t.validate({ signal: ac.signal })
+    const retry = t.validate()
+    await assert.rejects(pending, e => e === reason)
+    assert.equal(await retry, 31)
+    assert.deepEqual((await t.getRow(30)).cells, ['猫'])
+    assert.deepEqual(await buffer(t.stream()), b)
+    await t.close()
+  }
+})
+
+test('repeated edited ranges and snapshots track a flat TSV model under a tight budget', async () => {
+  const model = Array.from({ length: 37 }, (_, i) => String(i))
+  const encode = () => model.map(v => v + '\tok\r\n').join('')
+  const t = table(encode(), { delimiter: '\t', strict: true, indexBudgetBytes: 72, recentRows: 2 })
+  for (let i = 0; i < 2000; i++) {
+    const n = i * 17 % model.length
+    const { id } = await t.getRow(n)
+    const added = t.insertBefore(id, [String(-i), 'ok'])
+    model.splice(n, 0, String(-i))
+    const before = i % 100 === 0 && t.stream()
+    const expected = before && encode()
+    t.deleteRow(added)
+    model.splice(n, 1)
+    t.replaceRow(id, [String(i), 'ok'])
+    model[n] = String(i)
+    if (before) assert.equal((await buffer(before)).toString(), expected)
+    const rows = []
+    for await (const row of t.rows({ start: n, end: n + 3 })) rows.push(row.cells)
+    assert.deepEqual(rows, model.slice(n, n + 3).map(v => [v, 'ok']))
+  }
+  assert.equal((await buffer(t.stream())).toString(), encode())
+  await t.close()
+})

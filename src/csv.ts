@@ -12,13 +12,13 @@ export class Locator {
   private count = 0
   // Separate from the indexed frontier. These two scalars are always in
   // original coordinates, even when visible positions shift after edits.
-  private following = -1
-  private boundary = 0
+  private nextRowIndex = -1
+  private nextRowStart = 0
   parsed = 0
   hits = 0
 
   constructor(private reader: Reader, private size: number, budget: number, hot: number,
-    private dialect = new Dialect()) {
+    private dialect: Dialect) {
     const slots = Math.floor(budget / 24)
     if (hot >= slots) throw RangeError('Insufficient index budget')
     this.stride = Math.max(64, Math.ceil(size / (slots - hot)))
@@ -35,12 +35,6 @@ export class Locator {
       hits: this.hits, stride: this.stride, indexBytes: this.fixed.byteLength + this.states.byteLength + this.recent.byteLength }
   }
 
-  private async hasBom(compact: boolean, signal?: AbortSignal) {
-    return this.size >= 3 && (await this.reader.at(0, compact, signal))[0] === 239 &&
-      (await this.reader.at(1, compact, signal))[0] === 187 &&
-      (await this.reader.at(2, compact, signal))[0] === 191
-  }
-
   // All edited source spans are already indexed. Only the final raw range
   // can include an unindexed suffix. Validate it without advancing the index
   // or sharing mutable parser state with another stream or a concurrent seek.
@@ -52,7 +46,7 @@ export class Locator {
 
   private async *checkedRange(from: number, to: number, frontier: number, row: number) {
     const { transitions } = this.dialect
-    if (!frontier && await this.hasBom(false)) frontier = 3
+    if (!frontier && await this.reader.hasBom(0)) frontier = 3
     let state = Field
     for await (const chunk of this.reader.range(from, to)) {
       for (let i = Math.max(0, frontier - from); i < chunk.length; i++) {
@@ -100,8 +94,8 @@ export class Locator {
     const slot = (index % (recent.length / 3)) * 3
     if (recent.length && recent[slot] === index + 1) {
       this.hits++
-      this.following = index + 1
-      this.boundary = recent[slot+2]
+      this.nextRowIndex = index + 1
+      this.nextRowStart = recent[slot+2]
       return { index, start: recent[slot+1], end: recent[slot+2] }
     }
     const extend = index >= this.count
@@ -120,8 +114,8 @@ export class Locator {
       state = this.states[lo] * 256
       // Resume at the most advanced valid starting point. A checkpoint
       // inside a huge row can still be better than the preceding row end.
-      if (index === this.following && this.boundary > pos) {
-        pos = start = this.boundary
+      if (index === this.nextRowIndex && this.nextRowStart > pos) {
+        pos = start = this.nextRowStart
         count = index
         state = Field
       }
@@ -129,7 +123,7 @@ export class Locator {
     const compact = !extend && stride <= 2048
     // Check a split BOM only when starting at byte zero. No checkpoint
     // can fall inside the prefix (minimum stride is 64).
-    if (pos === 0 && await this.hasBom(compact, signal)) {
+    if (pos === 0 && await this.reader.hasBom(0, compact, signal)) {
       pos = 3
       this.parsed += 3
       if (size === 3) {
@@ -224,8 +218,8 @@ export class Locator {
       this.count = count
     }
     if (result) {
-      this.following = index + 1
-      this.boundary = result.end
+      this.nextRowIndex = index + 1
+      this.nextRowStart = result.end
       if (recent.length) {
         recent[slot] = index + 1
         recent[slot+1] = result.start
