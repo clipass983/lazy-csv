@@ -2,7 +2,7 @@
 // files, research artifacts, internal docs). Expected set is derived from
 // src/*.ts plus the fixed root files, so adding a source module is fine
 // but leftover build output is not.
-import { execFileSync } from 'node:child_process'
+import { execSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 
 const root = new URL('..', import.meta.url)
@@ -14,8 +14,8 @@ for (const file of readdirSync(new URL('src', root))) {
   expected.add(`dist/${base}.d.ts`)
 }
 
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-const out = execFileSync(npm, ['pack', '--dry-run', '--json'], { cwd: root, encoding: 'utf8' })
+// Shell form: execFile on npm.cmd fails on Windows (EINVAL).
+const out = execSync('npm pack --dry-run --json', { cwd: root, encoding: 'utf8' })
 const [pack] = JSON.parse(out.slice(out.indexOf('[')))
 const actual = new Set(pack.files.map(f => f.path))
 
