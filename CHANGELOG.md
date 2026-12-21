@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 - Keep confirmed record boundaries from completed scan blocks when a lookup is cancelled or fails.
 - Fix edited row positions and open-ended iteration near `Number.MAX_SAFE_INTEGER`.
 - Reject edits if reading the supplied cells closes the table.
