@@ -79,6 +79,7 @@ class AddedRows {
 
 // Replacement and deletion groups share this empty list until their first insertion.
 const emptyRows = new AddedRows()
+const emptySnapshot: readonly string[][] = Object.freeze([])
 
 // Only structural edits participate in this AVL tree. Each subtree stores
 // its net change in row count, relative to immutable original row numbers.
@@ -217,7 +218,11 @@ export class Edits {
   snapshot() {
     return {
       groups: Array.from(this.groups.values()).sort((a,b) => a.span.start - b.span.start)
-        .map(g => ({ ...g, before: g.before.snapshot() })),
+        .map(g => ({
+          span: g.span,
+          replacement: g.replacement,
+          before: g.before.length ? g.before.snapshot() : emptySnapshot
+        })),
       tail: this.tail.snapshot()
     }
   }
