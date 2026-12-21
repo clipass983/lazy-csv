@@ -599,3 +599,11 @@ test('snapshots isolate empty insert lists across replacement and deletion group
   assert.equal(await text(t.stream()), 'new\ny\nC\n')
   await t.close()
 })
+
+test('invalid sizes identify the source or option', () => {
+  const source = { size: 0, async read() { return new Uint8Array() } }
+  for (const key of ['indexBudgetBytes', 'cacheBytes', 'recentRows', 'maxRowBytes'])
+    assert.throws(() => new LazyTable(source, { [key]: -1 }), { name: 'RangeError', message: new RegExp(key) })
+  assert.throws(() => new LazyTable(source, { cacheBytes: 0 }), /cacheBytes/)
+  assert.throws(() => new LazyTable({ ...source, size: NaN }), /source\.size/)
+})

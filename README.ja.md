@@ -2,9 +2,11 @@
 
 [English](README.md)
 
-**[デモ](https://clipass983.github.io/lazy-csv/)** — ブラウザで100万行CSVを生成してジャンプできます。
+Node.js 22 以降とブラウザで、大きな UTF-8 CSV・TSV を行単位で読み書きできます。ESM、実行時依存なし。
 
-Node.js 22 以降またはブラウザ向け API で UTF-8 CSV をバイト範囲ごとに読み込み、編集するライブラリ。ESM、実行時依存なし。MIT © 2026 clipasu。
+プレビュー、行の移動、部分的な編集に向いています。開いた時点では CSV データを読みません。全セルを配列に保持せずに、前の行にも戻れます。一度だけ全行を処理するなら前方向のパーサー、小さなファイルの全セルを繰り返し参照するなら配列の方が簡単な場合があります。
+
+[デモ](https://clipass983.github.io/lazy-csv/) · MIT
 
 ## はじめに
 
@@ -12,14 +14,24 @@ Node.js 22 以降またはブラウザ向け API で UTF-8 CSV をバイト範�
 
 ### Node.js
 
+各例は空の作業ディレクトリで別々の ES モジュールとして順に実行します。既存ファイルがある場合は新しい名前を使ってください。
+
 ```js
+import { writeFile } from 'node:fs/promises'
 import { withCsv } from 'lazy-csv'
 
+await writeFile('large.csv', 'city,value\nTokyo,1\n', { flag: 'wx' })
 await withCsv('large.csv', async table => {
+  const { id, cells } = await table.getRow(1)
+  console.log(cells)
+  table.insertBefore(id, ['Osaka', '3'])
+  table.replaceRow(id, ['Tokyo', '2'])
   table.appendRow(['Kyoto', '7'])
   await table.save('edited.csv')
 })
 ```
+
+挿入で Tokyo は位置 1 から 2 に移りますが、同じ ID で Tokyo を置換できます。削除には `deleteRow(id)` を使います。
 
 `withCsv(path, fn, options?)` はコールバックの結果を返し、例外時もテーブルを閉じます。読み書きはコールバック内で await してください。手動管理には `openCsv` を使います。
 
@@ -45,17 +57,7 @@ export async function edit(file, destination) {
 }
 ```
 
-`BlobSource` は要求された範囲だけを slice します。`new LazyTable(new BlobSource(file), options)` も使えます。出力は読み手の要求に応じて進みます。中断する場合は reader を cancel してください。**Node.js 上の File、Blob、Web Streams で検証済みです。Bun でブラウザ向けにバンドルしました。実ブラウザでの検証は全8件に合格しました。**
-
-## ソースから実行
-
-```sh
-npm ci
-npm test
-npm run example
-```
-
-ソースや Git からの導入時は prepare が `npm run build` を実行します。この段階では開発依存とライフサイクルスクリプトを有効にしてください。
+`BlobSource` は要求された範囲だけを slice します。`new LazyTable(new BlobSource(file), options)` も使えます。出力は読み手の要求に応じて進みます。中断する場合は reader を cancel してください。
 
 ## 行範囲の取得と元行サイズの上限
 
@@ -86,6 +88,7 @@ try {
 
 ## 行と出力
 
+- 中断後は新しいシグナルを渡すか、省略して再試行します。走査済みブロックで確定した行境界は残ります。未完の長い行は再走査が必要な場合があります。
 - `getRow(n)` はヘッダーを含む編集後の 0 始まりの位置を使います。範囲外は RangeError。ID は同じテーブルで発行されたオブジェクトをそのまま渡します。元行は `id.start`、追加行は `id.added` で比較できます。ID の複製はできません。
 - `getRow(n, { signal })` には任意で AbortSignal を渡せます。処理開始時、読み込みの合間、再試行前、行を返す前に中断を確認し、`signal.reason` で Promise を拒否します。順番待ちの短縮や、進行中の読み込み・同期解析の中断はできません。
 - 編集は同期的で、セルは 1 個以上の文字列です。どちらの挿入方法も再編集・削除できる ID を返します。`insertBefore` は挿入先グループの改行を引き継ぎ、なければ LF を使います。置換は元の終端改行を保ちます。
@@ -97,8 +100,10 @@ try {
 両方の入口で `delimiter` と `strict` を指定できます。既定はカンマです。タブ区切りには `'\t'`、セミコロン区切りには `';'` を使います。タブ、または空白からチルダまでの印字可能な ASCII 文字のうち二重引用符を除く 1 文字を指定します。索引、取得、編集したセルの出力には同じ区切り文字を使います。ファイル名からの自動判定は行いません。
 
 ```js
+import { writeFile } from 'node:fs/promises'
 import { openCsv, CsvSyntaxError } from 'lazy-csv'
 
+await writeFile('data.tsv', 'city\tvalue\nTokyo\t1\n', { flag: 'wx' })
 const table = await openCsv('data.tsv', { delimiter: '\t', strict: true })
 try {
   const originalRows = await table.validate()
@@ -122,16 +127,16 @@ try {
 
 既定値は`indexBudgetBytes = 8388608`, `cacheBytes = 65536`, `recentRows = 0` です。
 
+サイズと件数には非負の安全な整数を使い、`cacheBytes` は正にしてください。索引を小さくすると、チェックポイント間の再走査が増える場合があります。
+
 - `indexBudgetBytes` は上限です。固定索引に最低 24 バイト、要求する直近行 1 件につき 24 バイトを確保できる値にします。固定索引は予算上の 24 バイトにつき実際の配列を 17 バイト使用します。固定索引の最小間隔は 64 バイトです。直近行の枠数はファイルのバイト数を上限とします。`stats()` は実際の索引配列のバイト数、読込量、走査量、索引済み元行数などを返します。`cacheBytes` を上限に 1 ブロックを保持します。索引間隔が 2 KiB 以下で索引済み範囲を再走査するとき、または 4 KiB 以下の元行をデコードするときは、キャッシュミス時の読込単位が最大 4 KiB です。
 - 取得行、出力用の編集差分、スナップショット、一時バッファは別途メモリを使います。挿入・削除による位置の変化は AVL 木で管理します。挿入行・追記行の置換は ID から直接検索します。各グループ内の追加行は最大 256 行ずつに分割し、途中の挿入・削除では対象ブロック内の行を移動し、後続ブロックの開始位置を更新します。巨大な単一行は実行環境の配列・文字列上限に達し得ます。永続索引と入力の同時変更には非対応です。
 - 独自入力には `new LazyTable(source, options)` を使います。Source は不変である必要があります。読込時に `size` の変化を検出するとエラーになります。Source は安全な整数の `size`、最大 length バイトの Uint8Array を返す非同期 `read(offset, length)`、任意の非同期 `close()` を持ちます。短い読込は再試行し、末尾より前での 0 バイト応答はエラーになります。並行利用時は独立した位置指定読込に対応する必要があります。
 
-## リポジトリ内のベンチマーク
+## 初回と再取得の性能
 
-`npm run bench:dialect` は 32 MiB の既定・厳密モードでの取得と事前検査を比較します。`npm run bench:range` は 5 万行の追記、2,000 行の置換、8 MiB のファイルの連続取得を測定します。`npm run bench:final` は交互編集、5 万行の追記、64 MiB の実ファイルを測定します。メモリ上の走査と 2 万件の編集は `npm run review`、作業ディレクトリに最大 10 GiB を一時生成する測定は `npm run bench` です。下記の変数を 1 つだけ 1 にすると対象を絞れます。
+遠い行を初めて取得すると、必要なのが 1 行でも先頭から走査します。以降は閉じるまでメモリ上の索引を再利用します。
 
-- `SMALL_ONLY` — 64 MiB の出力とアクセス傾向比較
-- `EXPORT_ONLY` — 64 MiB の出力
-- `PREFIX_ONLY` — 10 GiB の先頭編集
-- `FULL_ONLY` — 10 GiB の末尾取得と全量出力
+可変長 ASCII の 256 MiB ファイルで、開いてから最終行を取得するまで **620 ms**、その後のランダム取得は 1 回 **39 µs**、検査を含むプロセスの最大 RSS は **123 MiB** でした。Linux、Node.js 24.22.1、共有 CPU、OS キャッシュが温まっていた可能性のある環境で、独立した 3 プロセスの中央値です。ランダム取得は各回 256 件の中央値を取り、その中央値を示しています。機器や行の構成で結果は変わります。ASCII の 1 行だけで 16 MiB あると、再取得でも 33,221 µs かかりました。
 
+再現にはリポジトリで `npm ci` の後に `node bench-compare.mjs` を実行します。1 GiB のテストファイル用に空き容量を確保してください。

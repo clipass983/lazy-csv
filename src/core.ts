@@ -9,8 +9,11 @@ export interface Options {
   delimiter?: string
   /** Validate UTF-8, quote placement and record terminators as input is consumed. */
   strict?: boolean
+  /** Index ceiling in bytes (default 8 MiB). Allow 24 bytes per recent row plus 24. */
   indexBudgetBytes?: number
+  /** Positive byte limit for one cached input block (default 64 KiB). */
   cacheBytes?: number
+  /** Recent row locations to keep within the index budget (default 0). */
   recentRows?: number
   /** Limit materialization of a source record, including BOM and terminator. */
   maxRowBytes?: number
@@ -53,9 +56,9 @@ export class TableCore {
     maxRowBytes = Number.MAX_SAFE_INTEGER, delimiter, strict
   }: Options = {}) {
     const size = source.size
-    for (const n of [size, indexBudgetBytes, cacheBytes, recentRows, maxRowBytes])
-      if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid size')
-    if (!cacheBytes) throw RangeError('Empty cache')
+    for (const [name, n] of Object.entries({ 'source.size': size, indexBudgetBytes, cacheBytes, recentRows, maxRowBytes }))
+      if (!Number.isSafeInteger(n) || n < 0) throw RangeError(name + " must be a nonnegative safe integer")
+    if (!cacheBytes) throw RangeError('cacheBytes must be positive')
     this.dialect = new Dialect(delimiter, strict)
     this.maxRowBytes = maxRowBytes
     this.reader = new Reader(source, cacheBytes, size)

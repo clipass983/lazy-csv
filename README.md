@@ -2,9 +2,11 @@
 
 [日本語](README.ja.md)
 
-**[Live demo](https://clipass983.github.io/lazy-csv/)** — generate a million-row CSV in your browser and jump around it.
+Read and edit large UTF-8 CSV or TSV files by row in Node.js 22+ and browsers. ESM, no runtime dependencies.
 
-Read and edit UTF-8 CSV by byte range on Node.js 22+ or via the browser API. ESM, no runtime dependencies. MIT © 2026 clipasu.
+Use it for previews, repeated jumps and occasional edits. Opening reads no CSV data. You can revisit rows without keeping an array of all decoded cells. A forward-only parser may be simpler for a single pass, or an array for frequent access to every cell in a small file.
+
+[Live demo](https://clipass983.github.io/lazy-csv/) · MIT
 
 ## Quick start
 
@@ -12,14 +14,24 @@ Run `npm install lazy-csv`. The defaults work for typical files. For browsers, u
 
 ### Node.js
 
+Run the examples in order as separate ES modules in a fresh directory. Use new filenames if the files already exist.
+
 ```js
+import { writeFile } from 'node:fs/promises'
 import { withCsv } from 'lazy-csv'
 
+await writeFile('large.csv', 'city,value\nTokyo,1\n', { flag: 'wx' })
 await withCsv('large.csv', async table => {
+  const { id, cells } = await table.getRow(1)
+  console.log(cells)
+  table.insertBefore(id, ['Osaka', '3'])
+  table.replaceRow(id, ['Tokyo', '2'])
   table.appendRow(['Kyoto', '7'])
   await table.save('edited.csv')
 })
 ```
+
+The insert moves Tokyo from position 1 to 2. Its ID still targets Tokyo. Use `deleteRow(id)` to remove it.
 
 `withCsv(path, fn, options?)` returns the callback result and closes the table even on error. Await all I/O inside the callback. Use `openCsv` for manual lifetime control.
 
@@ -45,17 +57,7 @@ export async function edit(file, destination) {
 }
 ```
 
-`BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`. Output is pulled on demand. Cancel the reader if stopping early. **Tested with File, Blob and Web Streams on Node.js. Bundled with Bun for the browser target. All 8 real-browser checks passed.**
-
-## From a checkout
-
-```sh
-npm ci
-npm test
-npm run example
-```
-
-The prepare script runs `npm run build` for source and Git installs. Keep dev dependencies and lifecycle scripts enabled for this step.
+`BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`. Output is pulled on demand. Cancel the reader if stopping early.
 
 ## Read a range and cap source row size
 
@@ -86,6 +88,7 @@ try {
 
 ## Rows and output
 
+- After cancellation, retry with a fresh signal or omit it. Completed scan blocks retain confirmed row boundaries. An unfinished long record may need another scan.
 - `getRow(n)` uses zero-based positions after edits, including the header. Out-of-range requests reject with RangeError. Pass the issued ID object back to the same table. Compare original rows by `id.start` and inserted rows by `id.added`. Do not clone IDs.
 - Pass an optional AbortSignal with `getRow(n, { signal })`. Cancellation rejects with `signal.reason` when checked at dequeue, between reads, before retry or before returning a row. It cannot skip the queue or interrupt a pending read or synchronous parsing.
 - Edits are synchronous and take one or more string cells. Both insertion methods return editable, deletable IDs. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
@@ -97,8 +100,10 @@ try {
 Both entry points accept `delimiter` and `strict`. The default delimiter is a comma. Use `'\t'` for tab-separated data or `';'` for a semicolon. A delimiter must be one tab or one printable ASCII character (space through tilde) other than a double quote. The same delimiter applies to indexing, reading and writing edited cells. No delimiter is inferred from the file name.
 
 ```js
+import { writeFile } from 'node:fs/promises'
 import { openCsv, CsvSyntaxError } from 'lazy-csv'
 
+await writeFile('data.tsv', 'city\tvalue\nTokyo\t1\n', { flag: 'wx' })
 const table = await openCsv('data.tsv', { delimiter: '\t', strict: true })
 try {
   const originalRows = await table.validate()
@@ -122,16 +127,16 @@ try {
 
 Defaults are `indexBudgetBytes = 8388608`, `cacheBytes = 65536`, `recentRows = 0`.
 
+Use nonnegative safe integers for sizes and counts. Keep `cacheBytes` positive. A smaller index can mean more rescanning between checkpoints.
+
 - `indexBudgetBytes` is a ceiling. Reserve at least one 24-byte fixed checkpoint plus 24 bytes per requested recent row. Each fixed checkpoint uses 17 bytes of array storage within its 24-byte budget. Checkpoints are at least 64 bytes apart. Recent entries are capped by file size in bytes. `stats()` reports actual index array bytes, bytes read, bytes scanned and original rows indexed. One block of at most `cacheBytes` is cached. On cache misses, reads use blocks of at most 4 KiB when rescanning indexed data with a stride of at most 2 KiB or decoding a source row of at most 4 KiB.
 - Individual rows, edit history retained for output, snapshots and temporary buffers need additional memory. An AVL tree tracks structural edits. Replacement looks up inserted and appended rows directly by ID. Each group stores added rows in blocks of up to 256. Interior insertions and deletions move rows locally and update subsequent block offsets. A single huge row can exceed array or string limits. No persistent index or concurrent input changes.
 - For custom input use `new LazyTable(source, options)`. Source must remain immutable. Reads reject detected changes to `size`. Source supplies a safe integer `size`, async `read(offset, length)` returning up to length bytes as Uint8Array, and optional async `close()`. Short reads are retried. Zero bytes before EOF raise an error. Concurrent use requires independent positional reads.
 
-## Benchmarks in the repository
+## First lookup and repeat access
 
-Use `npm run bench:dialect` for a 32 MiB comparison of default reads, strict reads and validation. Use `npm run bench:range` for 50,000 appends, 2,000 replacements and sequential reads from an 8 MiB file. Run `npm run bench:final` for interleaved edits, 50,000 appends and a 64 MiB real file. Use `npm run review` for in-memory scanning and 20,000 edits. `npm run bench` temporarily creates up to 10 GiB in the working directory. Set one variable to 1 to select a subset.
+The first distant lookup scans from the start, even for one row. Later lookups reuse the in-memory index until close.
 
-- `SMALL_ONLY` — 64 MiB export and access patterns
-- `EXPORT_ONLY` — 64 MiB export
-- `PREFIX_ONLY` — 10 GiB first edit
-- `FULL_ONLY` — 10 GiB last row and complete export
+On a 256 MiB variable-length ASCII file, opening and fetching the last row took **620 ms**. Subsequent random reads took **39 µs** per lookup. Peak process RSS was **123 MiB**, including checks. These are medians across three fresh Node.js 24.22.1 processes on Linux, with 256 random reads per run (median of run medians), shared CPU and likely warm OS cache. Results depend on hardware and row shape. A single 16 MiB ASCII row took 33,221 µs even on repeated reads.
 
+To reproduce from a checkout, run `npm ci` then `node bench-compare.mjs`. Allow disk space for a 1 GiB test file.

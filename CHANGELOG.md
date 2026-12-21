@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+- Keep confirmed record boundaries from completed scan blocks when a lookup is cancelled or fails.
+- Fix edited row positions and open-ended iteration near `Number.MAX_SAFE_INTEGER`.
+- Reject edits if reading the supplied cells closes the table.
+- Share BOM handling and lookup retries. Extend regression coverage for short reads, strict retries and edited ranges.
+- Reduce snapshot allocations for edited streams and saves.
+- Add memory, snapshot and disk comparison benchmarks to the repository.
+- Identify invalid source sizes and numeric options in errors and document memory defaults in TypeScript.
+
 ## 0.2.3
 - Support cooperative cancellation with `getRow(n, { signal })` in Node.js and browsers.
 
