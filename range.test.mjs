@@ -354,3 +354,44 @@ test('stats publish completed blocks during seek and exclude a failing block',as
   await assert.rejects(t.validate(),{code:'BARE_QUOTE',rowIndex:3,byteOffset:7})
   await t.close()
 })
+
+test('deleted originals do not round appended positions past the safe integer boundary', async () => {
+  const size = Number.MAX_SAFE_INTEGER
+  const t = new LazyTable({
+    size,
+    async read(p,n) {
+      assert(Number.isSafeInteger(p) && p >= 0 && p+n <= size)
+      return new Uint8Array(n).fill(10)
+    }
+  }, {cacheBytes: 8})
+  for (let i=0; i<2; i++) t.deleteRow((await t.getRow(0)).id)
+  // Simulate a confirmed prefix of one-byte empty records, leaving a real EOF read.
+  t.locator.pos = t.locator.count = size-3
+  const ids = ['a','b','c'].map(s => t.appendRow([s]))
+  assert.equal((await t.getRow(size)).id, ids[2])
+  assert.equal((await t.getRow(size-1)).id, ids[1])
+  await assert.rejects(t.getRow(size+1), RangeError)
+  await t.close()
+})
+
+test('an open-ended range includes the last safe visible position', async () => {
+  const last = Number.MAX_SAFE_INTEGER
+  const t = new LazyTable({size: last, async read() { assert.fail('already at EOF') }})
+  t.locator.pos = t.locator.count = last
+  const id = t.appendRow(['last'])
+  assert.deepEqual(await Array.fromAsync(t.rows({start:last})), [{id,cells:['last']}])
+  await assert.rejects(t.rows({end:last+1}).next(), RangeError)
+  await t.close()
+})
+
+test('a cell getter closing the table prevents pending edits from committing', async () => {
+  for (const method of ['appendRow','insertBefore','replaceRow']) {
+    const t = table('a')
+    const id = (await t.getRow(0)).id
+    const cells = ['b']
+    Object.defineProperty(cells, 0, {get() { t.close(); return 'b' }})
+    assert.throws(() => method === 'appendRow' ? t.appendRow(cells) : t[method](id,cells), /Closed/)
+    assert.deepEqual(t.edits.snapshot(), {groups:[],tail:[]})
+    await t.close()
+  }
+})

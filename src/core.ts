@@ -34,19 +34,6 @@ export class RowTooLargeError extends RangeError {
   }
 }
 
-function copy(cells: readonly string[], strict: boolean) {
-  const length = Array.isArray(cells) ? cells.length : 0
-  if (!length) throw TypeError("Expected cells")
-  const values = new Array<string>(length)
-  for (let i = 0; i < length; i++) {
-    const cell = cells[i]
-    if (typeof cell !== 'string') throw TypeError('Expected string cells')
-    if (strict && /[\uD800-\uDFFF]/u.test(cell)) throw TypeError('Unpaired surrogate in cell')
-    values[i] = cell
-  }
-  return values
-}
-
 const encoder = new TextEncoder()
 // BOM handling belongs to the file, not the individual row.
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
@@ -93,16 +80,18 @@ export class TableCore {
 
   /** Iterate visible rows in [start, end). Replacements are allowed;
    * structural edits invalidate an active iterator to prevent skipped rows. */
-  async *rows({ start = 0, end = Number.MAX_SAFE_INTEGER, signal }: RowRange = {}): AsyncGenerator<Row, void> {
+  async *rows({ start = 0, end, signal }: RowRange = {}): AsyncGenerator<Row, void> {
     this.check()
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start)
+    if (!Number.isSafeInteger(start) || start < 0 ||
+        (end !== undefined && (!Number.isSafeInteger(end) || end < start)))
       throw RangeError('Invalid row range')
     const revision = this.revision
     const verify = () => {
       signal?.throwIfAborted()
       if (revision !== this.revision) throw Error('Row positions changed during iteration')
     }
-    for (let i = start; i < end; i++) {
+    const limit = end ?? Number.MAX_SAFE_INTEGER + 1
+    for (let i = start; i < limit; i++) {
       verify()
       const row = await this.lookup(i, signal)
       verify()
@@ -129,21 +118,24 @@ export class TableCore {
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid row')
       // Both locating a span and reading its bytes can yield to edits.
       for (;;) {
-        const target = this.edits.resolve(n)
-        if (typeof target !== 'number') return { id: target.id, cells: [...target.cells] }
+        const shift = this.edits.shiftAt(n)
+        if (typeof shift !== 'number') return { id: shift.id, cells: [...shift.cells] }
+        // No original index can reach MAX_SAFE_INTEGER. Saturate only
+        // the seek, then subtract the EOF count before applying the shift.
+        const target = Math.min(n - shift, Number.MAX_SAFE_INTEGER)
         const revision = this.revision
         let span
         try {
           span = await this.locator.find(target, signal)
         } catch (error) {
-          if (revision === this.revision || this.edits.resolve(n) === target) throw error
+          if (revision === this.revision || this.edits.shiftAt(n) === shift) throw error
           signal?.throwIfAborted()
           continue
         }
         signal?.throwIfAborted()
-        if (revision !== this.revision && this.edits.resolve(n) !== target) continue
+        if (revision !== this.revision && this.edits.shiftAt(n) !== shift) continue
         if (!span) {
-          const row = this.edits.appended(target - this.locator.stats().indexedRows)
+          const row = this.edits.appended(n - this.locator.stats().indexedRows - shift)
           if (!row) return undefined
           return { id: row.id, cells: [...row.cells] }
         }
@@ -156,12 +148,12 @@ export class TableCore {
         try {
           data = await this.reader.row(span.start, span.end, signal)
         } catch (error) {
-          if (revision === this.revision || this.edits.resolve(n) === target) throw error
+          if (revision === this.revision || this.edits.shiftAt(n) === shift) throw error
           signal?.throwIfAborted()
           continue
         }
         signal?.throwIfAborted()
-        if (revision !== this.revision && this.edits.resolve(n) !== target) continue
+        if (revision !== this.revision && this.edits.shiftAt(n) !== shift) continue
         // Replacements do not increment the position revision.
         const replacement = this.edits.replacement(span)
         if (replacement) return { id, cells: [...replacement] }
@@ -171,9 +163,24 @@ export class TableCore {
     })
   }
 
-  replaceRow(id: RowId, cells: readonly string[]) {
+  private copy(cells: readonly string[]) {
     this.check()
-    this.edits.change(id, copy(cells, this.dialect.strict))
+    const length = Array.isArray(cells) ? cells.length : 0
+    if (!length) throw TypeError("Expected cells")
+    const values = new Array<string>(length)
+    for (let i = 0; i < length; i++) {
+      const cell = cells[i]
+      if (typeof cell !== 'string') throw TypeError('Expected string cells')
+      if (this.dialect.strict && /[\uD800-\uDFFF]/u.test(cell)) throw TypeError('Unpaired surrogate in cell')
+      values[i] = cell
+    }
+    // Cell getters can call close() during the copy.
+    this.check()
+    return values
+  }
+
+  replaceRow(id: RowId, cells: readonly string[]) {
+    this.edits.change(id, this.copy(cells))
   }
 
   deleteRow(id: RowId) {
@@ -185,14 +192,13 @@ export class TableCore {
   insertBefore(id: RowId, cells: readonly string[]): RowId {
     this.check()
     if (!id) throw TypeError('Expected row ID')
-    const added = this.edits.insert(id, copy(cells, this.dialect.strict))
+    const added = this.edits.insert(id, this.copy(cells))
     this.revision++
     return added
   }
 
   appendRow(cells: readonly string[]): RowId {
-    this.check()
-    const added = this.edits.insert(undefined, copy(cells, this.dialect.strict))
+    const added = this.edits.insert(undefined, this.copy(cells))
     this.revision++
     return added
   }

@@ -139,20 +139,24 @@ export class Edits {
     return span
   }
 
-  resolve(n: number): number | Added {
+  // Keep n in visible coordinates. Undoing deletions along the path can
+  // temporarily push even a valid position past Number.MAX_SAFE_INTEGER.
+  shiftAt(n: number): number | Added {
+    let shift = 0
     let node = this.shifts
     while (node) {
       const { group, left, right } = node
-      const offset = (left?.delta ?? 0) + group.span.index
+      const preceding = shift + (left?.delta ?? 0)
+      const offset = group.span.index + preceding
       if (n < offset) {
         node = left
       } else {
         if (n - offset < group.before.length) return group.before.at(n - offset)!
-        n -= (left?.delta ?? 0) + group.before.length - Number(group.replacement === null)
+        shift = preceding + group.before.length - Number(group.replacement === null)
         node = right
       }
     }
-    return n
+    return shift
   }
 
   appended(index: number) {
