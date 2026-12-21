@@ -1,4 +1,5 @@
 // From project root: npm run build && node bench-compare.mjs
+// Set BENCH_OUTPUT to choose a new results file. Revisions use content hashes even outside Git.
 // Optional BEFORE=./before/dist/index.js node bench-compare.mjs (same API).
 // One file at a time, warm OS cache expected. Fresh worker per trial, rotating order.
 // First = open through decoded last row (known ordinal), including all preprocessing.
@@ -155,8 +156,19 @@ async function trial({path,shape,size,rows,last,digest,method}) {
 }
 if (process.argv[2]) fs.writeFileSync(process.argv[3],JSON.stringify(await trial(JSON.parse(process.argv[2]))),{flag:'wx'})
 else {
-  const report={node:process.version,platform:os.platform(),kernel:os.release(),cpu:os.cpus()[0].model,
+  const output=process.env.BENCH_OUTPUT ?? 'bench-compare.'+Date.now()+'.json'
+  function revision(dir, extension) {
+    const hash=createHash('sha256')
+    for (const name of fs.readdirSync(dir).filter(n=>n.endsWith(extension)).sort())
+      hash.update(name+'\0').update(fs.readFileSync(dir+'/'+name)).update('\0')
+    return hash.digest('hex')
+  }
+  const report={version:JSON.parse(fs.readFileSync('package.json')).version,
+    sourceSha256:revision('src','.ts'),buildSha256:revision('dist','.js'),
+    node:process.version,platform:os.platform(),kernel:os.release(),cpu:os.cpus()[0].model,
     before:process.env.BEFORE??null, cases:[]}
+  fs.writeFileSync(output,JSON.stringify(report),{flag:'wx'})
+  console.log(output)
   const path='./.compare-'+process.pid+'.csv'
   for (const [shape,mib] of cases) {
     const size=mib*MiB
@@ -181,7 +193,7 @@ else {
         methods.push(methods.shift())
       }
       report.cases.push({...spec,trials})
-      fs.writeFileSync('bench-compare.json',JSON.stringify(report,null,2)+'\n')
+      fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n')
       console.log(shape,mib,trials.length)
     } finally { fs.rmSync(path,{force:true}) }
   }

@@ -203,8 +203,9 @@ async function jump(n, signal) {
   render();
   const { id, cells } = await table.getRow(n, { signal });
   signal.throwIfAborted();
-  current = { n, id, cells };
   $("cell").value = cells[0] ?? "";
+  // A textarea exposes CRLF and CR as LF. Compare against its displayed value.
+  current = { n, id, cells, displayed: $("cell").value };
   status = "row";
 }
 
@@ -217,7 +218,14 @@ async function open(blob, generated, signal) {
     strict: true, delimiter: /\.tsv$/i.test(blob.name) ? "\t" : ",", maxRowBytes: 1048576
   });
   if (!size) { status = "empty"; return; }
-  await jump(generated ? ROWS : 0, signal);
+  try {
+    await jump(generated ? ROWS : 0, signal);
+  } catch (e) {
+    if (generated || e.message !== "Row out of range") throw e;
+    count = 0;
+    detail = "";
+    status = "empty";
+  }
 }
 
 $("gen").onclick = () => run(async signal => {
@@ -254,11 +262,12 @@ $("seek").onsubmit = e => {
 $("editor").onsubmit = e => {
   e.preventDefault();
   const row = current, value = $("cell").value;
+  if (!row || value === row.displayed) return;
   run(() => {
     const cells = row.cells.slice();
     cells[0] = value;
     table.replaceRow(row.id, cells);
-    current = { ...row, cells };
+    current = { ...row, cells, displayed: value };
     $("cell").value = value;
     status = "edited";
   });

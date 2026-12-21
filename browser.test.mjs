@@ -213,3 +213,52 @@ for (const [entry, Table] of [['lazy-csv', NodeTable], ['lazy-csv/browser', Lazy
     assert.deepEqual(events, ['read', 'fail', 'close'])
   })
 }
+
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import { setImmediate as nextTurn } from 'node:timers/promises'
+
+function demo() {
+  const html = readFileSync(new URL('./demo/index.html', import.meta.url), 'utf8')
+  const script = html.split('<script type="module">')[1].split('</script>')[0]
+  const controls = {}
+  const element = () => ({
+    classList: { toggle() {} }, addEventListener() {}, replaceChildren() {}, append() {},
+    set value(v) { this.text = String(v).replace(/\r\n?/g, '\n') },
+    get value() { return this.text }
+  })
+  const document = {
+    documentElement: {}, querySelectorAll: () => [], createElement: element,
+    getElementById: id => controls[id] ??= element()
+  }
+  runInNewContext(script.replace(/import .*openBlob.*;/, ''), {
+    document, navigator: {language:'en'}, openBlob, performance, AbortController
+  })
+  return { controls, async load(csv) {
+    controls.file.files = [new File([csv], 'input.csv')]
+    controls.file.onchange()
+    await nextTurn()
+  }}
+}
+
+test('demo Apply preserves original newlines until edited', async () => {
+  const {controls, load} = demo()
+  const original = 'one\r\ntwo\rthree'
+  await load('"' + original + '",b\n')
+  const apply = () => controls.editor.onsubmit({preventDefault() {}})
+  apply()
+  await nextTurn()
+  assert.ok(controls.out.textContent.endsWith(JSON.stringify([original,'b'])), controls.out.textContent)
+  controls.cell.value = 'edited\ntext'
+  apply()
+  await nextTurn()
+  await controls.last.onclick()
+  assert.ok(controls.out.textContent.endsWith(JSON.stringify(['edited\ntext','b'])))
+})
+
+test('demo opens BOM-only input as empty and disables navigation', async () => {
+  const {controls, load} = demo()
+  await load('\uFEFF')
+  assert.equal(controls.out.textContent, 'The file is empty.')
+  assert.equal(controls.go.disabled, true)
+})

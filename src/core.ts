@@ -9,7 +9,7 @@ export interface Options {
   delimiter?: string
   /** Validate UTF-8, quote placement and record terminators as input is consumed. */
   strict?: boolean
-  /** Index ceiling in bytes (default 8 MiB). Allow 24 bytes per recent row plus 24. */
+  /** Resident index ceiling (default 8 MiB). Like stats().indexBytes, excludes temporary buffers. Allow 24 bytes per recent row plus 24. */
   indexBudgetBytes?: number
   /** Positive byte limit for one cached input block (default 64 KiB). */
   cacheBytes?: number

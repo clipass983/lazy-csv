@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { LazyTable } from 'lazy-csv'
 import { Reader } from './dist/source.js'
+import { Dialect } from './dist/dialect.js'
 import { Locator } from './dist/csv.js'
 import { pathToFileURL } from 'node:url'
 
@@ -9,7 +10,7 @@ const block = Buffer.from(('東京,"a""b\nx",'+ 'z'.repeat(46)+'\r\n').repeat(10
 const source = { size: 64*1024**2, read: async () => block }
 const old = process.argv[2] && (await import(pathToFileURL(process.argv[2]))).Locator
 for (const Type of old ? [old,Locator,Locator,old,old,Locator] : [Locator,Locator,Locator]) {
-  const l = new Type(new Reader(source,65536),source.size,8388608,0)
+  const l = new Type(new Reader(source,65536,source.size),source.size,8388608,0,new Dialect())
   const start = now()
   assert.equal((await l.find(1048575)).end,source.size)
   console.log(Type===Locator?'current':'baseline',now()-start)
