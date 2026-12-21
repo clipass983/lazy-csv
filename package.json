@@ -38,7 +38,8 @@
     "review": "npm run build && node bench-review.mjs",
     "bench:final": "npm run build && node bench-final.mjs",
     "bench:range": "npm run build && node bench-range.mjs",
-    "bench:dialect": "npm run build && node bench-dialect.mjs"
+    "bench:dialect": "npm run build && node bench-dialect.mjs",
+    "check:pack": "node scripts/check-pack.mjs"
   },
   "engines": {
     "node": ">=22"
