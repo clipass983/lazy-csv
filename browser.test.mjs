@@ -248,12 +248,13 @@ test('demo Apply preserves original newlines until edited', async () => {
   const apply = () => controls.editor.onsubmit({preventDefault() {}})
   apply()
   await nextTurn()
-  assert.ok(controls.out.textContent.endsWith(JSON.stringify([original,'b'])), controls.out.textContent)
+  assert.ok(controls.out.textContent.includes('[0] ' + original), controls.out.textContent)
+  assert.ok(controls.out.textContent.includes('[1] b'), controls.out.textContent)
   controls.cell.value = 'edited\ntext'
   apply()
   await nextTurn()
   await controls.last.onclick()
-  assert.ok(controls.out.textContent.endsWith(JSON.stringify(['edited\ntext','b'])))
+  assert.ok(controls.out.textContent.includes('[0] edited\ntext'), controls.out.textContent)
 })
 
 test('demo opens BOM-only input as empty and disables navigation', async () => {

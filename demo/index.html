@@ -24,9 +24,16 @@ button:disabled{opacity:.45;cursor:default}
 input[type=number]{width:120px;padding:9px;border:1px solid #e1e1e1;border-radius:999px;background:#ffffff;color:#1a1a1a;font:inherit;font-size:14px;text-align:center}
 .drop{margin:10px 0;padding:18px;border:1px dashed #e1e1e1;border-radius:12px;text-align:center;color:#6e6e6e;font-size:14px;background:#fafafa;cursor:pointer}
 .drop.over{border-color:#326440;color:#326440;background:#fafafa}
-.out{padding:14px;border:1px solid #e1e1e1;border-radius:12px;background:#fafafa;font-size:14px;line-height:1.8;white-space:pre-wrap;word-break:break-all;min-height:68px;font-family:ui-monospace,Menlo,monospace}
-.stats{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0;font-size:14px}
-.stats b{color:#326440}
+.out{padding:16px;border:1px solid #e1e1e1;border-radius:12px;background:#fafafa;font-size:15px;line-height:1.9;white-space:pre-wrap;word-break:break-all;min-height:120px;font-family:ui-monospace,Menlo,monospace}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:12px 0;min-height:64px}
+.metric{border:1px solid #e1e1e1;border-radius:12px;padding:10px 12px;background:#ffffff}
+.metric .label{display:block;font-size:12px;color:#6e6e6e;margin-bottom:2px}
+.metric b{color:#1a1a1a;font-size:17px;font-variant-numeric:tabular-nums}
+.ratio{font-size:20px;font-weight:bold;color:#326440;margin:14px 0 0;min-height:28px}
+.ratio .sub2{display:block;font-size:13px;font-weight:normal;color:#6e6e6e;margin-top:2px}
+h2{font-size:15px;margin:26px 0 8px;color:#1a1a1a}
+.cancel-slot{min-height:44px}
+.editor-slot{min-height:150px}
 .note{font-size:12px;color:#6e6e6e;line-height:1.7}
 footer{margin-top:32px;font-size:13px;color:#6e6e6e}
 body{overflow-wrap:anywhere;accent-color:#326440}
@@ -35,7 +42,6 @@ body{overflow-wrap:anywhere;accent-color:#326440}
 textarea{padding:10px;border:1px solid #aaa;border-radius:8px;resize:vertical}
 .row{align-items:center}
 .row button{flex:1 1 130px}
-.stats{gap:6px 16px}
 .out{max-height:16rem;overflow:auto;word-break:normal}
 .out.error{border-color:#222;font-weight:bold}
 label{font-size:14px}
@@ -49,9 +55,11 @@ label{font-size:14px}
 <div class="lang" id="lang"><button data-lang="ja">JA</button><button data-lang="en">EN</button></div>
 </div>
 <p class="sub" id="sub"></p>
+<h2 id="step1"></h2>
 <button class="main" id="gen"></button>
 <button class="drop" id="drop"></button>
 <input type="file" id="file" accept=".csv,.tsv,text/csv" hidden>
+<h2 id="step2"></h2>
 <div class="row">
 <button id="last" disabled></button>
 <button id="rand" disabled></button>
@@ -61,14 +69,16 @@ label{font-size:14px}
 <input id="rownum" type="number" min="0" value="500000" required disabled>
 <button id="go" disabled></button>
 </form>
-<button id="cancel" hidden></button>
-<div class="stats" id="stats"></div>
+<div class="cancel-slot"><button id="cancel" hidden></button></div>
+<h2 id="step3"></h2>
 <div class="out" id="out" role="status"></div>
-<form id="editor" hidden>
+<div class="ratio" id="ratio"></div>
+<div class="stats" id="stats"></div>
+<div class="editor-slot"><form id="editor" hidden>
 <p><label for="cell" id="first"></label></p>
 <textarea id="cell" rows="2"></textarea>
 <button id="apply"></button>
-</form>
+</form></div>
 <p class="note" id="note"></p>
 <footer><a href="https://github.com/clipass983/lazy-csv">GitHub: clipass983/lazy-csv</a> ／ <a href="https://www.npmjs.com/package/lazy-csv">npm: lazy-csv</a></footer>
 </div>
@@ -88,7 +98,11 @@ const STR = {
     generating: "生成中", reading: "読み込み中", counting: "行数を確認中", stopped: "キャンセルしました",
     invalid: "範囲内の整数を入力してください。", empty: "ファイルが空です。", error: "エラー",
     size: "ファイル", rows: "行数", read: "今回の読取量", index: "索引容量", time: "操作時間",
-    row: "行番号", edited: "変更済み"
+    row: "行番号", edited: "変更済み",
+    step1: "1. CSVを用意する", step2: "2. 行へ移動する", step3: "3. 結果",
+    naive: "通常（全件読み込み）", speedup: "通常の全件読み込みと比べて約{×}倍速い",
+    speedupSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得 {jump}。読取量はファイル全体の約1/{read}です。",
+    measuring: "通常方式の時間を計測中…"
   },
   en: {
     title: "lazy-csv demo — read and edit one row",
@@ -102,7 +116,11 @@ const STR = {
     generating: "Generating", reading: "Reading", counting: "Counting rows", stopped: "Cancelled",
     invalid: "Enter a whole number within the row range.", empty: "The file is empty.", error: "Error",
     size: "File", rows: "Rows", read: "Read this operation", index: "Index allocated", time: "Operation time",
-    row: "Row", edited: "Edit applied"
+    row: "Row", edited: "Edit applied",
+    step1: "1. Prepare a CSV", step2: "2. Jump to a row", step3: "3. Result",
+    naive: "Naive (read everything)", speedup: "About {×}× faster than reading the whole file",
+    speedupSub: "Naive {naive} (read and split everything) / this row fetch {jump}. Bytes read: about 1/{read} of the file.",
+    measuring: "Measuring the naive approach…"
   }
 };
 const $ = id => document.getElementById(id);
@@ -121,13 +139,16 @@ function duration(ms) {
 
 const ROWS = 1000000;
 let table, size, count, current, controller, measurement;
+let currentBlob, naiveMs, lastJumpMs;
 let status = "initial", detail = "";
 
 function render() {
+  // Rebuilding the result area must never move the page under the reader.
+  const scrollYBefore = typeof scrollY !== "undefined" ? scrollY : 0;
   const s = STR[lang];
   document.documentElement.lang = lang;
   document.title = s.title;
-  for (const id of ["sub","gen","drop","last","rand","position","go","cancel","first","apply","note"])
+  for (const id of ["sub","gen","drop","last","rand","position","go","cancel","first","apply","note","step1","step2","step3"])
     $(id).textContent = s[id];
   for (const b of languages) {
     const active = b.dataset.lang === lang;
@@ -140,16 +161,21 @@ function render() {
   $("editor").hidden = !current || !!controller;
   $("out").classList.toggle("error", ["invalid","error","empty"].includes(status));
   $("out").textContent = current
-    ? (status === "edited" ? s.edited + " · " : "") + s.row + " " + fmt(current.n) + "\n" + JSON.stringify(current.cells)
+    ? (status === "edited" ? s.edited + " · " : "") + s.row + " " + fmt(current.n) + "\n" +
+      current.cells.map((cell, i) => "[" + i + "] " + cell).join("\n")
     : s[status] + (detail ? " " + detail : "");
 
   const stats = $("stats");
   stats.replaceChildren();
   function metric(label, value) {
-    const span = document.createElement("span"), b = document.createElement("b");
+    const card = document.createElement("div"), lab = document.createElement("span"),
+      b = document.createElement("b");
+    card.className = "metric";
+    lab.className = "label";
+    lab.textContent = label;
     b.textContent = value;
-    span.append(label + " ", b);
-    stats.append(span);
+    card.append(lab, b);
+    stats.append(card);
   }
   if (table) {
     metric(s.size, bytes(size));
@@ -160,6 +186,27 @@ function render() {
     metric(s.read, bytes(measurement.read));
     metric(s.time, duration(measurement.ms));
   }
+  if (naiveMs != null) metric(s.naive, duration(naiveMs));
+  const ratio = $("ratio");
+  ratio.replaceChildren();
+  if (naiveMs != null && lastJumpMs > 0 && measurement && measurement.read > 0) {
+    const times = naiveMs / lastJumpMs;
+    const timesText = times >= 100 ? fmt(Math.round(times))
+      : times >= 10 ? times.toFixed(1) : times.toFixed(2);
+    const sub = document.createElement("span");
+    sub.className = "sub2";
+    sub.textContent = s.speedupSub
+      .replace("{naive}", duration(naiveMs))
+      .replace("{jump}", duration(lastJumpMs))
+      .replace("{read}", fmt(Math.max(1, Math.round(size / measurement.read))));
+    ratio.append(s.speedup.replace("{×}", timesText), sub);
+  } else if (table && size <= 67108864 && naiveMs == null) {
+    ratio.textContent = s.measuring;
+  } else {
+    ratio.textContent = "";
+  }
+  if (typeof scrollTo === "function" && typeof scrollY !== "undefined" &&
+      Math.abs(scrollY - scrollYBefore) > 1) scrollTo(0, scrollYBefore);
 }
 
 for (const b of languages) b.onclick = () => {
@@ -201,7 +248,9 @@ async function jump(n, signal) {
   status = "reading";
   detail = fmt(n);
   render();
+  const jumpStart = performance.now();
   const { id, cells } = await table.getRow(n, { signal });
+  lastJumpMs = performance.now() - jumpStart;
   signal.throwIfAborted();
   $("cell").value = cells[0] ?? "";
   // A textarea exposes CRLF and CR as LF. Compare against its displayed value.
@@ -209,9 +258,26 @@ async function jump(n, signal) {
   status = "row";
 }
 
+function measureNaive(blob) {
+  // Time the ordinary approach once: read the whole file and split it.
+  // Skipped for large files, where doing this could exhaust memory.
+  if (blob.size > 67108864 || typeof setTimeout !== "function") return;
+  setTimeout(async () => {
+    if (blob !== currentBlob || naiveMs != null) return;
+    const start = performance.now();
+    const lines = (await blob.text()).split("\n");
+    void lines[lines.length - 1];
+    if (blob !== currentBlob) return;
+    naiveMs = performance.now() - start;
+    render();
+  }, 50);
+}
+
 async function open(blob, generated, signal) {
   await table?.close();
   table = null;
+  currentBlob = blob;
+  naiveMs = lastJumpMs = null;
   size = blob.size;
   count = generated ? ROWS + 1 : size ? null : 0;
   table = openBlob(blob, {
@@ -220,6 +286,7 @@ async function open(blob, generated, signal) {
   if (!size) { status = "empty"; return; }
   try {
     await jump(generated ? ROWS : 0, signal);
+    measureNaive(blob);
   } catch (e) {
     if (generated || e.message !== "Row out of range") throw e;
     count = 0;
