@@ -102,7 +102,9 @@ const STR = {
     step1: "1. CSVを用意する", step2: "2. 行へ移動する", step3: "3. 結果",
     naive: "通常（全件読み込み）", speedup: "通常の全件読み込みと比べて約{×}倍速い",
     speedupSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得 {jump}。読取量はファイル全体の約1/{read}です。",
-    measuring: "通常方式の時間を計測中…"
+    measuring: "通常方式の時間を計測中…",
+    firstAccess: "初回は索引を作りながら読むため、通常方式より時間がかかります",
+    firstAccessSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得 {jump}（索引作成込み）。「ランダムな行」など2回目以降の取得で速度比が出ます。"
   },
   en: {
     title: "lazy-csv demo — read and edit one row",
@@ -120,7 +122,9 @@ const STR = {
     step1: "1. Prepare a CSV", step2: "2. Jump to a row", step3: "3. Result",
     naive: "Naive (read everything)", speedup: "About {×}× faster than reading the whole file",
     speedupSub: "Naive {naive} (read and split everything) / this row fetch {jump}. Bytes read: about 1/{read} of the file.",
-    measuring: "Measuring the naive approach…"
+    measuring: "Measuring the naive approach…",
+    firstAccess: "The first fetch builds the index, so it is slower than the naive read",
+    firstAccessSub: "Naive {naive} (read and split everything) / this fetch {jump} (including index building). Fetch another row to see the speedup."
   }
 };
 const $ = id => document.getElementById(id);
@@ -155,13 +159,15 @@ function render() {
     b.classList.toggle("on", active);
     b.setAttribute("aria-pressed", active);
   }
-  $("gen").disabled = $("drop").disabled = !!controller;
-  for (const id of ["last","rand","rownum","go"]) $(id).disabled = !!controller || !table || count === 0;
+  // Buttons stay enabled during an operation (run() ignores re-entry):
+  // disabling the focused button drops focus and the browser scrolls to top.
+  for (const id of ["last","rand","rownum","go"]) $(id).disabled = !table || count === 0;
   $("cancel").hidden = !controller;
-  $("editor").hidden = !current || !!controller;
+  $("editor").hidden = !current;
   $("out").classList.toggle("error", ["invalid","error","empty"].includes(status));
   $("out").textContent = current
-    ? (status === "edited" ? s.edited + " · " : "") + s.row + " " + fmt(current.n) + "\n" +
+    ? (["reading","counting","generating"].includes(status) ? s[status] + "…\n" : "") +
+      (status === "edited" ? s.edited + " · " : "") + s.row + " " + fmt(current.n) + "\n" +
       current.cells.map((cell, i) => "[" + i + "] " + cell).join("\n")
     : s[status] + (detail ? " " + detail : "");
 
@@ -199,7 +205,14 @@ function render() {
       .replace("{naive}", duration(naiveMs))
       .replace("{jump}", duration(lastJumpMs))
       .replace("{read}", fmt(Math.max(1, Math.round(size / measurement.read))));
-    ratio.append(s.speedup.replace("{×}", timesText), sub);
+    if (times >= 1) {
+      ratio.append(s.speedup.replace("{×}", timesText), sub);
+    } else {
+      sub.textContent = s.firstAccessSub
+        .replace("{naive}", duration(naiveMs))
+        .replace("{jump}", duration(lastJumpMs));
+      ratio.append(s.firstAccess, sub);
+    }
   } else if (table && size <= 67108864 && naiveMs == null) {
     ratio.textContent = s.measuring;
   } else {
@@ -217,12 +230,12 @@ for (const b of languages) b.onclick = () => {
 
 async function run(operation) {
   if (controller) return;
+  const scrollYAtStart = typeof scrollY !== "undefined" ? scrollY : 0;
   controller = new AbortController();
   const { signal } = controller;
   const previous = table, before = table?.stats().bytesRead ?? 0;
   const start = performance.now();
-  measurement = current = null;
-  $("cell").value = detail = "";
+  detail = "";
   status = "reading";
   render();
   try {
@@ -235,6 +248,8 @@ async function run(operation) {
     measurement = { read, ms: performance.now() - start };
     controller = null;
     render();
+    if (typeof scrollTo === "function" && typeof scrollY !== "undefined" &&
+        Math.abs(scrollY - scrollYAtStart) > 1) scrollTo(0, scrollYAtStart);
   }
 }
 $("cancel").onclick = () => controller?.abort();
@@ -278,6 +293,8 @@ async function open(blob, generated, signal) {
   table = null;
   currentBlob = blob;
   naiveMs = lastJumpMs = null;
+  current = measurement = null;
+  $("cell").value = "";
   size = blob.size;
   count = generated ? ROWS + 1 : size ? null : 0;
   table = openBlob(blob, {
@@ -341,7 +358,7 @@ $("editor").onsubmit = e => {
 };
 
 const file = $("file"), drop = $("drop");
-drop.onclick = () => file.click();
+drop.onclick = () => { if (!controller) file.click(); };
 file.onchange = () => {
   const selected = file.files[0];
   file.value = "";
