@@ -85,6 +85,15 @@ export class Locator {
     }
   }
 
+  // Only completed records survive an interrupted extension. Checkpoints
+  // beyond this boundary remain invisible until replay overwrites them.
+  private publish(start: number, count: number) {
+    if (start > this.pos && start < this.size) {
+      this.pos = start
+      this.count = count
+    }
+  }
+
   async find(index: number, signal?: AbortSignal): Promise<Span | undefined> {
     const { fixed, recent, stride, size } = this
     const { transitions } = this.dialect
@@ -204,6 +213,7 @@ export class Locator {
         pos = base + i
       }
       this.parsed += i
+      if (extend) this.publish(start, count)
     }
     if (pos === size && start < size) {
       checkEnd(state, count, size, this.dialect.strict)

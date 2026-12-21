@@ -414,7 +414,7 @@ for (const [kind, token, code] of [
       assert.equal(skipped.reason,reason,label)
       if (fail && !shift) assert.equal(first.reason,failure,label)
       else if (abort) assert.equal(first.reason,reason,label)
-      if (abort || fail) assert.equal(resumed[0],2,label)
+      if (abort || fail) assert.equal(resumed[0],4,label)
       const expected = await Promise.allSettled(replay(fresh))
       const check = (result,syntax) => {
         if (!syntax) {

@@ -275,7 +275,7 @@ test('validation cancellation, retry, queue ordering and close',async()=>{
     return data.subarray(p,p+n)
   }},{strict:true,cacheBytes:64,indexBudgetBytes:240})
   await assert.rejects(t.validate({signal:abort.signal}),/cancel validation/)
-  assert.equal(t.stats().indexedBytes,0)
+  assert.equal(t.stats().indexedBytes,256)
   const all=t.validate(), last=t.getRow(1023), close=t.close()
   assert.equal(await all,1024)
   assert.equal((await last).id.start,4092)

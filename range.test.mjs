@@ -105,7 +105,7 @@ test('abort a short read midway through a cold seek, then resume correctly',asyn
   await t.getRow(0)
   await assert.rejects(t.rows({start:800,signal:controller.signal}).next(),/stop/)
   assert.equal(count,250)
-  assert.equal(t.stats().indexedRows,1)
+  assert.equal(t.stats().indexedRows,64)
   await assert.rejects(t.rows({signal:controller.signal}).next(),/stop/)
   assert.equal(count,250)
   assert.equal((await t.getRow(800)).id.start,1600)
@@ -251,3 +251,106 @@ for(const phase of ['seek','decode']) for(const fail of [false,true]) {
     })
   }
 }
+
+for(const strict of [false,true]) {
+  test(`seek resumes at complete records across split bytes, strict=${strict}`,async()=>{
+    const prefix='\uFEFFa\r\n', quoted='"猫\n犬"\r\n'
+    const data=Buffer.from(prefix+quoted+'end')
+    const first=Buffer.byteLength(prefix), second=first+Buffer.byteLength(quoted)
+    let stop, controller
+    const t=new LazyTable({size:data.length,async read(p){
+      if(p===stop) controller.abort()
+      return data.subarray(p,p+1)
+    }},{strict,cacheBytes:1,indexBudgetBytes:24})
+    for(const [offset,bytes,rows] of [[1,0,0],[first+2,first,1],
+      [second-1,first,1],[second+1,second,2]]) {
+      stop=offset
+      controller=new AbortController()
+      await assert.rejects(t.getRow(2,controller),{name:'AbortError'})
+      const s=t.stats()
+      assert.deepEqual([s.indexedBytes,s.indexedRows],[bytes,rows])
+      assert.ok(s.indexBytes<=24)
+    }
+    stop=-1
+    const before=t.stats().parsedBytes
+    assert.deepEqual((await t.getRow(2)).cells,['end'])
+    assert.equal(t.stats().parsedBytes-before,3)
+    assert.deepEqual((await t.getRow(1)).cells,['猫\n犬'])
+    assert.deepEqual((await t.getRow(0)).cells,['a'])
+    assert.equal(await t.validate(),3)
+    await t.close()
+  })
+}
+
+test('failed read retains prefix and strict validation still rejects malformed suffix',async()=>{
+  const data=Buffer.from('a\nb\nc"d\n')
+  for(const strict of [false,true]){
+    let fail=true
+    const t=new LazyTable({size:data.length,async read(p,n){
+      if(p===4 && fail){fail=false;throw Error('interrupted')}
+      return data.subarray(p,p+n)
+    }},{strict,cacheBytes:2})
+    await assert.rejects(t.getRow(2),/interrupted/)
+    assert.equal(t.stats().indexedRows,2)
+    const syntax={code:'BARE_QUOTE',rowIndex:2,byteOffset:5}
+    if(strict) await assert.rejects(t.getRow(2),syntax)
+    else assert.deepEqual((await t.getRow(2)).cells,['c"d'])
+    await assert.rejects(t.validate(),syntax)
+    assert.equal(t.stats().indexedRows,strict?2:3)
+    assert.deepEqual((await t.getRow(1)).cells,['b'])
+    await t.close()
+  }
+})
+
+test('unfinished giant record cannot advance the frontier',async()=>{
+  const data=Buffer.from('"'+ 'x\n'.repeat(524288)+'"')
+  const c=new AbortController()
+  const t=new LazyTable({size:data.length,async read(p,n){
+    if(p===524288)c.abort()
+    return data.subarray(p,p+n)
+  }},{strict:true})
+  await assert.rejects(t.getRow(0,c),{name:'AbortError'})
+  assert.equal(t.stats().indexedBytes,0)
+  assert.equal(t.stats().indexedRows,0)
+  assert.equal(await t.validate(),1)
+  assert.equal((await t.getRow(0)).cells[0].length,1048576)
+  await t.close()
+})
+
+test('cancelled seek keeps original ranks across edit, snapshot and queued close',async()=>{
+  const data=Buffer.from('a\nb\nc\nd\n')
+  const entered=Promise.withResolvers(), release=Promise.withResolvers()
+  const c=new AbortController()
+  let armed=true
+  const t=new LazyTable({size:data.length,async read(p,n){
+    if(armed && p===6){armed=false;entered.resolve();await release.promise}
+    return data.subarray(p,p+n)
+  }},{strict:true,cacheBytes:2})
+  const {id}=await t.getRow(0)
+  const pending=t.getRow(3,c)
+  await entered.promise
+  const snapshot=t.stream()
+  t.insertBefore(id,['new'])
+  c.abort()
+  release.resolve()
+  await assert.rejects(pending,{name:'AbortError'})
+  assert.equal(t.stats().indexedRows,3)
+  assert.deepEqual(await buffer(snapshot),data)
+  const retry=t.getRow(3), closing=t.close()
+  assert.deepEqual((await retry).cells,['c'])
+  await closing
+  await assert.rejects(t.getRow(3),/Closed/)
+})
+
+test('stats publish completed blocks during seek and exclude a failing block',async()=>{
+  const data=Buffer.from('a\nb\nc\nd"')
+  let mid
+  const t=new LazyTable({size:data.length,async read(p,n){
+    if(p===4) mid=t.stats()
+    return data.subarray(p,p+n)
+  }},{strict:true,cacheBytes:4})
+  await assert.rejects(t.getRow(3),{code:'BARE_QUOTE',rowIndex:3,byteOffset:7})
+  for(const s of [mid,t.stats()]) assert.deepEqual([s.indexedRows,s.indexedBytes],[2,4])
+  await assert.rejects(t.validate(),{code:'BARE_QUOTE',rowIndex:3,byteOffset:7})
+  await t.close()
+})
