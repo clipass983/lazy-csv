@@ -13,22 +13,33 @@ body{margin:0;background:#ffffff;color:#1a1a1a;font-family:-apple-system,"Hiragi
 h1{font-size:30px;margin:0 0 4px}
 .lang{display:flex;gap:4px;flex:none;margin-top:6px}
 .lang button{padding:5px 12px;border-radius:999px;border:1px solid #e1e1e1;background:#ffffff;color:#6e6e6e;font:inherit;font-size:13px;cursor:pointer}
-.lang button.on{background:#698569;color:#fff;border-color:#698569}
+.lang button.on{background:#326440;color:#fff;border-color:#326440}
 .sub{color:#6e6e6e;font-size:14px;margin:0 0 16px;line-height:1.7}
-a{color:#698569}
+a{color:#326440}
 button{padding:10px 14px;border-radius:999px;border:1px solid #e1e1e1;background:#ffffff;color:#1a1a1a;font:inherit;font-size:14px;cursor:pointer}
-button.main{background:#698569;color:#fff;border-color:#698569;width:100%;padding:13px}
+button.main{background:#326440;color:#fff;border-color:#326440;width:100%;padding:13px}
 button:disabled{opacity:.45;cursor:default}
 .row{display:flex;gap:6px;margin:10px 0;flex-wrap:wrap}
 .row button{flex:1}
 input[type=number]{width:120px;padding:9px;border:1px solid #e1e1e1;border-radius:999px;background:#ffffff;color:#1a1a1a;font:inherit;font-size:14px;text-align:center}
 .drop{margin:10px 0;padding:18px;border:1px dashed #e1e1e1;border-radius:12px;text-align:center;color:#6e6e6e;font-size:14px;background:#fafafa;cursor:pointer}
-.drop.over{border-color:#698569;color:#698569;background:#fafafa}
+.drop.over{border-color:#326440;color:#326440;background:#fafafa}
 .out{padding:14px;border:1px solid #e1e1e1;border-radius:12px;background:#fafafa;font-size:14px;line-height:1.8;white-space:pre-wrap;word-break:break-all;min-height:68px;font-family:ui-monospace,Menlo,monospace}
 .stats{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0;font-size:14px}
-.stats b{color:#698569}
+.stats b{color:#326440}
 .note{font-size:12px;color:#6e6e6e;line-height:1.7}
 footer{margin-top:32px;font-size:13px;color:#6e6e6e}
+body{overflow-wrap:anywhere;accent-color:#326440}
+:focus-visible{outline:2px solid #326440;outline-offset:2px}
+.drop,textarea{width:100%;font:inherit}
+textarea{padding:10px;border:1px solid #aaa;border-radius:8px;resize:vertical}
+.row{align-items:center}
+.row button{flex:1 1 130px}
+.stats{gap:6px 16px}
+.out{max-height:16rem;overflow:auto;word-break:normal}
+.out.error{border-color:#222;font-weight:bold}
+label{font-size:14px}
+@media(max-width:480px){.wrap{padding:16px 12px}input[type=number],textarea{font-size:16px}}
 </style>
 </head>
 <body>
@@ -39,17 +50,25 @@ footer{margin-top:32px;font-size:13px;color:#6e6e6e}
 </div>
 <p class="sub" id="sub"></p>
 <button class="main" id="gen"></button>
-<div class="drop" id="drop"><span id="dropText"></span><input type="file" id="file" accept=".csv,.tsv,text/csv" hidden></div>
-<div class="stats" id="stats"></div>
+<button class="drop" id="drop"></button>
+<input type="file" id="file" accept=".csv,.tsv,text/csv" hidden>
 <div class="row">
 <button id="last" disabled></button>
 <button id="rand" disabled></button>
 </div>
-<div class="row">
-<input id="rownum" type="number" min="0" value="500000">
+<form class="row" id="seek" novalidate>
+<label for="rownum" id="position"></label>
+<input id="rownum" type="number" min="0" value="500000" required disabled>
 <button id="go" disabled></button>
-</div>
-<div class="out" id="out"></div>
+</form>
+<button id="cancel" hidden></button>
+<div class="stats" id="stats"></div>
+<div class="out" id="out" role="status"></div>
+<form id="editor" hidden>
+<p><label for="cell" id="first"></label></p>
+<textarea id="cell" rows="2"></textarea>
+<button id="apply"></button>
+</form>
 <p class="note" id="note"></p>
 <footer><a href="https://github.com/clipass983/lazy-csv">GitHub: clipass983/lazy-csv</a> ／ <a href="https://www.npmjs.com/package/lazy-csv">npm: lazy-csv</a></footer>
 </div>
@@ -59,232 +78,206 @@ import { openBlob } from "./lazy-csv.js";
 const STR = {
   ja: {
     title: "lazy-csv デモ — 巨大CSVを部分読み込み",
-    sub: "巨大CSVを全部読み込まず、必要な行だけ読む。ブラウザ内で100万行のCSVを作って試せます。自分のCSVも開けます（送信なし）。",
-    gen: "100万行のCSVを作る（約50MB）",
-    regen: "作り直す",
-    drop: "自分のCSVファイルをここにドロップ、またはクリックして選択",
-    last: "最終行へジャンプ",
-    rand: "ランダムな行",
-    go: "この行を読む",
-    cmpLazy: "lazy-csv",
-    cmpNormal: "普通（全文を読んで分割）",
-    cmpRatio: r => "約" + r + "倍速い",
-    cmpNote: "普通の方式は毎回ファイル全体をメモリに載せて行に分割します（引用符内の改行には未対応の単純方式）。lazy-csvの初回取得には索引作りの走査が含まれる場合があります。",
-    cmpTooLarge: "ファイルが大きすぎるため、全文読み込みとの比較は省略しました。",
-    initial: "まだCSVがありません。上のボタンで生成するか、ファイルをドロップしてください。",
-    note: "毎回の取得で、同じ行を「全文を読んで分割」する普通の方式とも比べています。最初のジャンプだけ索引を作るために走査します。2回目以降は必要な部分だけ読みます。",
-    file: "ファイル",
-    rows: "行数",
-    inclHeader: "（見出し含む）",
-    time: "取得時間",
-    read: "実際に読んだ量",
-    ofTotal: pct => "（全体の" + pct + "%）",
-    generating: (done, total) => "生成中… " + done + " / " + total + " 行",
-    opening: name => "開いています… " + name,
-    opened: (name, size, rows) => name + "（" + size + "、" + rows + "行）を開きました。",
-    rowLabel: (label, n) => label + "（" + n + "行目）: ",
-    lastRow: "最終行",
-    randomRow: "ランダム",
-    chosenRow: "指定行",
-    error: "エラー: "
+    sub: "必要な1行だけを表示・編集できます。ファイルはブラウザ内で処理し、送信しません。",
+    gen: "100万行のCSVを生成（見出し別、約31 MB）",
+    drop: "CSV・TSVをドロップまたは選択（UTF-8）",
+    last: "最終行へ", rand: "ランダムな行", position: "行番号（0から）", go: "この行を読む",
+    cancel: "キャンセル", first: "先頭のセル（移動前に変更を反映してください）", apply: "この行に反映",
+    note: "見出しも1行です。生成後は最終行、手元のファイルは先頭行を表示します。未読部分は順に走査し、索引を再利用します。手元のファイルで最終行・ランダムを選ぶと全行を検証します。表示は1行1 MiBまで。編集はメモリ内のみで、再生成や別ファイルを開くと消えます。",
+    initial: "CSVを生成するか、ファイルを選んでください。",
+    generating: "生成中", reading: "読み込み中", counting: "行数を確認中", stopped: "キャンセルしました",
+    invalid: "範囲内の整数を入力してください。", empty: "ファイルが空です。", error: "エラー",
+    size: "ファイル", rows: "行数", read: "今回の読取量", index: "索引容量", time: "操作時間",
+    row: "行番号", edited: "変更済み"
   },
   en: {
-    title: "lazy-csv demo — read huge CSV files partially",
-    sub: "Read only the rows you need, without loading the whole file. Generate a 1,000,000-row CSV right in your browser, or open your own CSV (nothing is uploaded).",
-    gen: "Generate a 1,000,000-row CSV (about 50 MB)",
-    regen: "Generate again",
-    drop: "Drop your own CSV file here, or click to choose",
-    last: "Jump to last row",
-    rand: "Random row",
-    go: "Read this row",
-    cmpLazy: "lazy-csv",
-    cmpNormal: "Plain (read all, split lines)",
-    cmpRatio: r => "about " + r + "x faster",
-    cmpNote: "The plain approach loads the whole file into memory and splits it into lines every time (a simple method that does not handle newlines inside quotes). The first lazy-csv fetch may include the index-building scan.",
-    cmpTooLarge: "File too large; skipped the read-it-all comparison.",
-    initial: "No CSV yet. Generate one above, or drop a file.",
-    note: "Every fetch is also timed against the plain approach: reading the whole file and splitting it into lines. The first jump scans the file to build an index; after that, only the needed parts are read.",
-    file: "File",
-    rows: "Rows",
-    inclHeader: " (including header)",
-    time: "Fetch time",
-    read: "Actually read",
-    ofTotal: pct => " (" + pct + "% of the file)",
-    generating: (done, total) => "Generating… " + done + " / " + total + " rows",
-    opening: name => "Opening… " + name,
-    opened: (name, size, rows) => "Opened " + name + " (" + size + ", " + rows + " rows).",
-    rowLabel: (label, n) => label + " (row " + n + "): ",
-    lastRow: "Last row",
-    randomRow: "Random",
-    chosenRow: "Chosen row",
-    error: "Error: "
+    title: "lazy-csv demo — read and edit one row",
+    sub: "Read and edit one row at a time. Files stay in your browser.",
+    gen: "Generate 1,000,000 rows plus a header (about 31 MB)",
+    drop: "Drop or choose a UTF-8 CSV or TSV file",
+    last: "Jump to last row", rand: "Random row", position: "Row (from 0)", go: "Read row",
+    cancel: "Cancel", first: "First cell (apply changes before moving)", apply: "Apply to row",
+    note: "Headers count as rows. Generation shows the last row. Local files open at row 0. Jumps scan previously unread rows and reuse the index. Last and random validate the entire local file to count rows. Display limit is 1 MiB per row. Edits stay in memory until you generate or open another file.",
+    initial: "Generate a CSV or choose a file to begin.",
+    generating: "Generating", reading: "Reading", counting: "Counting rows", stopped: "Cancelled",
+    invalid: "Enter a whole number within the row range.", empty: "The file is empty.", error: "Error",
+    size: "File", rows: "Rows", read: "Read this operation", index: "Index allocated", time: "Operation time",
+    row: "Row", edited: "Edit applied"
   }
 };
-let lang = localStorage.getItem("lang") ||
-  ((navigator.language || "").startsWith("ja") ? "ja" : "en");
-if (lang !== "ja" && lang !== "en") lang = "en";
-const t = () => STR[lang];
+const $ = id => document.getElementById(id);
+const languages = document.querySelectorAll("#lang button");
+let lang = navigator.language.startsWith("ja") ? "ja" : "en";
+try {
+  const saved = localStorage.getItem("lang");
+  if (saved === "ja" || saved === "en") lang = saved;
+} catch {}
+const fmt = n => n.toLocaleString(lang === "ja" ? "ja-JP" : "en-US");
+const bytes = n => fmt(n) + " B";
+function duration(ms) {
+  if (ms < 0.001) return "<1 µs";
+  return ms < 1 ? fmt(Math.round(ms * 1000)) + " µs" : fmt(ms) + " ms";
+}
 
 const ROWS = 1000000;
-let table = null, blobSize = 0, rowCount = 0, currentBlob = null; // rowCount includes header
-let generated = false, lastStats = null, outState = { kind: "initial" };
-const out = document.getElementById("out");
-const stats = document.getElementById("stats");
-const fmt = n => n.toLocaleString(lang === "ja" ? "ja-JP" : "en-US");
-const mb = n => (n / 1048576).toFixed(1) + " MB";
-const fmtBytes = n => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(2) + " MB";
-const fmtMs = ms => ms < 1 ? ms.toFixed(2) + " ms" : ms < 10 ? ms.toFixed(1) + " ms" : Math.round(ms) + " ms";
+let table, size, count, current, controller, measurement;
+let status = "initial", detail = "";
 
-function renderStats() {
-  if (!lastStats) { stats.innerHTML = ""; return; }
-  const s = t();
-  if (lastStats.kind === "file") {
-    stats.innerHTML = "<span>" + s.file + " <b>" + mb(blobSize) + "</b></span>" +
-      (rowCount ? "<span>" + s.rows + " <b>" + fmt(rowCount) + "</b>" + s.inclHeader + "</span>" : "");
-  } else {
-    const ratio = lastStats.normalMs != null
-      ? Math.max(1, Math.round(lastStats.normalMs / Math.max(lastStats.ms, 0.1))) : null;
-    stats.innerHTML = "<span>" + s.cmpLazy + " <b>" + fmtMs(lastStats.ms) + "</b> (" + fmtBytes(lastStats.read) +
-      s.ofTotal(blobSize ? (lastStats.read / blobSize * 100).toFixed(3) : "0") + ")</span>" +
-      (lastStats.normalMs != null
-        ? "<span>" + s.cmpNormal + " <b>" + fmtMs(lastStats.normalMs) + "</b> (" + fmtBytes(blobSize) + ")</span>" +
-          "<span><b>" + s.cmpRatio(fmt(ratio)) + "</b></span>"
-        : "<span>" + s.cmpTooLarge + "</span>");
-  }
-}
-function renderOut() {
-  const s = t();
-  if (outState.kind === "initial") out.textContent = s.initial;
-  else if (outState.kind === "row") out.textContent = s.rowLabel(s[outState.labelKey], fmt(outState.n)) + outState.cells;
-  else if (outState.kind === "error") out.textContent = s.error + outState.message;
-  else if (outState.kind === "opened") out.textContent = s.opened(outState.name, mb(blobSize), fmt(rowCount));
-  // transient states (generating/opening) keep their text; they finish quickly
-}
-function applyLang() {
-  const s = t();
+function render() {
+  const s = STR[lang];
   document.documentElement.lang = lang;
   document.title = s.title;
-  document.getElementById("sub").textContent = s.sub;
-  document.getElementById("gen").textContent = generated ? s.regen : s.gen;
-  document.getElementById("dropText").textContent = s.drop;
-  document.getElementById("last").textContent = s.last;
-  document.getElementById("rand").textContent = s.rand;
-  document.getElementById("go").textContent = s.go;
-  document.getElementById("note").textContent = s.note;
-  document.querySelectorAll("#lang button").forEach(b => b.classList.toggle("on", b.dataset.lang === lang));
-  renderStats();
-  renderOut();
+  for (const id of ["sub","gen","drop","last","rand","position","go","cancel","first","apply","note"])
+    $(id).textContent = s[id];
+  for (const b of languages) {
+    const active = b.dataset.lang === lang;
+    b.classList.toggle("on", active);
+    b.setAttribute("aria-pressed", active);
+  }
+  $("gen").disabled = $("drop").disabled = !!controller;
+  for (const id of ["last","rand","rownum","go"]) $(id).disabled = !!controller || !table || count === 0;
+  $("cancel").hidden = !controller;
+  $("editor").hidden = !current || !!controller;
+  $("out").classList.toggle("error", ["invalid","error","empty"].includes(status));
+  $("out").textContent = current
+    ? (status === "edited" ? s.edited + " · " : "") + s.row + " " + fmt(current.n) + "\n" + JSON.stringify(current.cells)
+    : s[status] + (detail ? " " + detail : "");
+
+  const stats = $("stats");
+  stats.replaceChildren();
+  function metric(label, value) {
+    const span = document.createElement("span"), b = document.createElement("b");
+    b.textContent = value;
+    span.append(label + " ", b);
+    stats.append(span);
+  }
+  if (table) {
+    metric(s.size, bytes(size));
+    if (count != null) metric(s.rows, fmt(count));
+    metric(s.index, bytes(table.stats().indexBytes));
+  }
+  if (measurement) {
+    metric(s.read, bytes(measurement.read));
+    metric(s.time, duration(measurement.ms));
+  }
 }
-document.querySelectorAll("#lang button").forEach(b => {
-  b.addEventListener("click", () => {
-    lang = b.dataset.lang;
-    localStorage.setItem("lang", lang);
-    applyLang();
+
+for (const b of languages) b.onclick = () => {
+  lang = b.dataset.lang;
+  try { localStorage.setItem("lang", lang); } catch {}
+  render();
+};
+
+async function run(operation) {
+  if (controller) return;
+  controller = new AbortController();
+  const { signal } = controller;
+  const previous = table, before = table?.stats().bytesRead ?? 0;
+  const start = performance.now();
+  measurement = current = null;
+  $("cell").value = detail = "";
+  status = "reading";
+  render();
+  try {
+    await operation(signal);
+  } catch (e) {
+    status = signal.aborted ? "stopped" : e.message === "Row out of range" ? "invalid" : "error";
+    detail = status === "error" ? String(e.message ?? e) : "";
+  } finally {
+    const read = (table?.stats().bytesRead ?? 0) - (table === previous ? before : 0);
+    measurement = { read, ms: performance.now() - start };
+    controller = null;
+    render();
+  }
+}
+$("cancel").onclick = () => controller?.abort();
+
+async function jump(n, signal) {
+  if (!Number.isSafeInteger(n) || n < 0 || (count != null && n >= count)) {
+    status = "invalid";
+    return;
+  }
+  $("rownum").value = n;
+  status = "reading";
+  detail = fmt(n);
+  render();
+  const { id, cells } = await table.getRow(n, { signal });
+  signal.throwIfAborted();
+  current = { n, id, cells };
+  $("cell").value = cells[0] ?? "";
+  status = "row";
+}
+
+async function open(blob, generated, signal) {
+  await table?.close();
+  table = null;
+  size = blob.size;
+  count = generated ? ROWS + 1 : size ? null : 0;
+  table = openBlob(blob, {
+    strict: true, delimiter: /\.tsv$/i.test(blob.name) ? "\t" : ",", maxRowBytes: 1048576
   });
+  if (!size) { status = "empty"; return; }
+  await jump(generated ? ROWS : 0, signal);
+}
+
+$("gen").onclick = () => run(async signal => {
+  const cities = ["Tokyo","Osaka","Kyoto","Nagoya","Fukuoka","Sapporo","Sendai","Kobe"];
+  const parts = ["id,city,amount,note\n"];
+  status = "generating";
+  for (let start = 1; start <= ROWS; start += 20000) {
+    const end = Math.min(start + 20000, ROWS + 1);
+    let chunk = "";
+    for (let i = start; i < end; i++)
+      chunk += i + "," + cities[i % 8] + "," + (i * 37 % 100000) + ",item-" + i + "\n";
+    parts.push(new Blob([chunk]));
+    detail = fmt(end - 1) + " / " + fmt(ROWS);
+    $("out").textContent = STR[lang].generating + " " + detail;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    signal.throwIfAborted();
+  }
+  await open(new Blob(parts, { type: "text/csv" }), true, signal);
 });
 
-function setEnabled(on) {
-  for (const id of ["last", "rand", "go"]) document.getElementById(id).disabled = !on;
-}
-function showError(e) {
-  outState = { kind: "error", message: e && e.message ? e.message : String(e) };
-  renderOut();
-}
-async function setTable(blob, rows) {
-  if (table) { try { await table.close(); } catch (_) {} }
-  table = openBlob(blob);
-  currentBlob = blob;
-  blobSize = blob.size;
-  rowCount = rows;
-  setEnabled(true);
-  lastStats = { kind: "file" };
-  renderStats();
-}
-async function jump(n, labelKey) {
-  if (!table) return;
-  try {
-    const before = table.stats().bytesRead;
-    const t0 = performance.now();
-    const row = await table.getRow(n);
-    const ms = performance.now() - t0;
-    const read = table.stats().bytesRead - before;
-    let normalMs = null;
-    if (currentBlob && blobSize <= 200 * 1048576) {
-      const t1 = performance.now();
-      const text = await currentBlob.text();
-      const lines = text.split(/\r?\n/);
-      void (lines[n] || "").split(",");
-      normalMs = performance.now() - t1;
-    }
-    outState = { kind: "row", labelKey, n, cells: row.cells.join(" , ") };
-    renderOut();
-    lastStats = { kind: "jump", ms, read, normalMs };
-    renderStats();
-  } catch (e) { showError(e); }
-}
-async function generate() {
-  const btn = document.getElementById("gen");
-  btn.disabled = true;
-  try {
-    const cities = ["Tokyo","Osaka","Kyoto","Nagoya","Fukuoka","Sapporo","Sendai","Kobe"];
-    const parts = ["id,city,amount,note\n"];
-    for (let start = 1; start <= ROWS; start += 50000) {
-      let s = "";
-      const end = Math.min(start + 50000, ROWS + 1);
-      for (let i = start; i < end; i++) {
-        s += i + "," + cities[i % 8] + "," + (i * 37 % 100000) + ",item-" + i + "\n";
-      }
-      parts.push(s);
-      outState = { kind: "transient" };
-      out.textContent = t().generating(fmt(end - 1), fmt(ROWS));
-      await new Promise(r => setTimeout(r, 0));
-    }
-    const blob = new Blob(parts, { type: "text/csv" });
-    await setTable(blob, ROWS + 1);
-    generated = true;
-    btn.textContent = t().regen;
-    await jump(ROWS, "lastRow");
-  } catch (e) { showError(e); }
-  btn.disabled = false;
-}
-async function openFile(file) {
-  try {
-    outState = { kind: "transient" };
-    out.textContent = t().opening(file.name);
-    await setTable(file, 0);
-    // Count rows once so last/random jumps work; this scans the file.
-    rowCount = await table.validate();
-    document.getElementById("rownum").max = Math.max(0, rowCount - 1);
-    outState = { kind: "opened", name: file.name };
-    renderOut();
-    lastStats = { kind: "file" };
-    renderStats();
-    if (rowCount > 0) await jump(rowCount - 1, "lastRow");
-  } catch (e) { showError(e); }
-}
-document.getElementById("gen").addEventListener("click", generate);
-document.getElementById("last").addEventListener("click", () => { if (rowCount > 0) jump(rowCount - 1, "lastRow"); });
-document.getElementById("rand").addEventListener("click", () => {
-  if (rowCount <= 1) return;
-  const n = 1 + Math.floor(Math.random() * (rowCount - 1));
-  document.getElementById("rownum").value = n;
-  jump(n, "randomRow");
+for (const key of ["last","rand"]) $(key).onclick = () => run(async signal => {
+  if (count == null) {
+    status = "counting";
+    render();
+    count = await table.validate({ signal });
+  }
+  if (!count) { status = "empty"; return; }
+  await jump(key === "last" ? count - 1 : Math.floor(Math.random() * count), signal);
 });
-document.getElementById("go").addEventListener("click", () => {
-  const n = parseInt(document.getElementById("rownum").value, 10);
-  if (isFinite(n)) jump(Math.max(0, rowCount ? Math.min(rowCount - 1, n) : n), "chosenRow");
+$("seek").onsubmit = e => {
+  e.preventDefault();
+  run(signal => jump($("rownum").valueAsNumber, signal));
+};
+$("editor").onsubmit = e => {
+  e.preventDefault();
+  const row = current, value = $("cell").value;
+  run(() => {
+    const cells = row.cells.slice();
+    cells[0] = value;
+    table.replaceRow(row.id, cells);
+    current = { ...row, cells };
+    $("cell").value = value;
+    status = "edited";
+  });
+};
+
+const file = $("file"), drop = $("drop");
+drop.onclick = () => file.click();
+file.onchange = () => {
+  const selected = file.files[0];
+  file.value = "";
+  if (selected) run(signal => open(selected, false, signal));
+};
+for (const event of ["dragenter","dragover","dragleave","drop"]) drop.addEventListener(event, e => {
+  e.preventDefault();
+  drop.classList.toggle("over", !controller && (event === "dragenter" || event === "dragover"));
+  if (event === "drop" && e.dataTransfer.files[0])
+    run(signal => open(e.dataTransfer.files[0], false, signal));
 });
-const drop = document.getElementById("drop");
-const fileInput = document.getElementById("file");
-drop.addEventListener("click", () => fileInput.click());
-fileInput.addEventListener("change", () => { if (fileInput.files[0]) openFile(fileInput.files[0]); });
-for (const ev of ["dragover", "dragenter"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); });
-for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); });
-drop.addEventListener("drop", e => {
-  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (f) openFile(f);
-});
-applyLang();
+render();
 </script>
 </body>
 </html>
