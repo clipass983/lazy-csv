@@ -486,7 +486,7 @@ test('strict UTF-8 runs match single-byte reads across index checkpoints', async
         const fast = new LazyTable({
           size: bytes.length,
           async read(p, n) { return bytes.subarray(p, p + n) }
-        }, { strict: true, indexBudgetBytes: 96 })
+        }, { strict: true, indexBudgetBytes: 68 })
         assert.equal(fast.stats().stride, 2048)
         for (const table of [fast, source(bytes, { cacheBytes: 1 })]) {
           if (bad !== undefined) {

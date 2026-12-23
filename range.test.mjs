@@ -461,3 +461,376 @@ test('repeated edited ranges and snapshots track a flat TSV model under a tight 
   assert.equal((await buffer(t.stream())).toString(), encode())
   await t.close()
 })
+
+test('boundary and local rows stay cached and forward reads preserve every byte', async () => {
+  const rows = Array.from({length:4096}, (_, i) => String(i).padEnd(126, 'x'))
+  const t = table(rows.join('\r\n')+'\r\n', {indexBudgetBytes: 24})
+  const check = async i => assert.deepEqual((await t.getRow(i)).cells, [rows[i]])
+  for (let i=0; i<rows.length; i++) await check(i)
+  const {reads, bytesRead} = t.stats()
+  assert.equal(reads, 8)
+  for (const i of [511,512,511,512,1900,1,3100,1024,4095]) await check(i)
+  assert.equal(t.stats().reads, reads)
+  assert.equal(t.stats().bytesRead, bytesRead)
+})
+
+test('overlapping compact and full blocks prefer the longest view and preserve held views', async () => {
+  const { Reader } = await import('./dist/source.js')
+  const bytes = Buffer.alloc(120000)
+  for (let i=0; i<bytes.length; i++) bytes[i]=i%251
+  const r = new Reader({size:bytes.length, async read(p,n){return bytes.subarray(p,p+n)}},5000,bytes.length)
+  const held = await r.at(4200,true)
+  await r.at(9000)
+  await r.at(4200,true)
+  assert.equal((await r.at(5500)).length,4500)
+  assert.equal(r.reads,2)
+  for(let p=10000;p<bytes.length;p+=5000) await r.at(p)
+  assert.deepEqual(Buffer.from(held),bytes.subarray(4200,8192))
+})
+
+test('validation uses bulk reads in either mode and preserves the regular cache', async () => {
+  const m=1048576, bytes=Buffer.alloc(4*m,'x'.repeat(126)+'\r\n')
+  for (const strict of [false,true]) for (const cacheBytes of [65536,2*m]) {
+    const calls=[]
+    const t=new LazyTable({size:bytes.length, async read(p,n){
+      calls.push([p,n])
+      return bytes.subarray(p,p+n)
+    }},{strict,cacheBytes})
+    assert.equal(await t.validate(),bytes.length/128)
+    const width=Math.max(m,cacheBytes)
+    assert.deepEqual(calls,Array.from({length:bytes.length/width},(_,i)=>[i*width,width]))
+    assert.equal(t.stats().indexedBytes,strict?bytes.length:0)
+    assert.equal(t.stats().bytesRead,bytes.length)
+    if (!strict && cacheBytes===65536) {
+      await t.getRow(0)
+      await t.validate()
+      const count=calls.length
+      await t.getRow(0)
+      assert.equal(calls.length,count)
+    }
+  }
+})
+
+test('aborting a bulk read publishes only completed strict records and permits retry', async () => {
+  const m=1048576, bytes=Buffer.from('a\r\n'+ 'x'.repeat(m)+'\r\nz')
+  for (const strict of [false,true]) {
+    const c=new AbortController()
+    const t=new LazyTable({size:bytes.length,async read(p,n){
+      if (p===m) c.abort()
+      return bytes.subarray(p,p+n)
+    }},{strict})
+    await assert.rejects(t.validate(c),{name:'AbortError'})
+    assert.equal(t.stats().indexedBytes,strict?3:0)
+    assert.equal(t.stats().indexedRows,strict?1:0)
+    assert.equal(await t.validate(),3)
+    assert.deepEqual((await t.getRow(2)).cells,['z'])
+  }
+})
+
+test('one-byte eviction still allows replacement during a post-validation read', async () => {
+  const bytes=Buffer.from('abc\ndef\n')
+  let replace
+  const t=new LazyTable({size:bytes.length,async read(p,n){
+    assert.equal(n,1)
+    if (p===1 && replace) replace()
+    return bytes.subarray(p,p+n)
+  }},{cacheBytes:1,recentRows:1})
+  await t.validate()
+  assert.equal(t.stats().reads,bytes.length)
+  const {id}=await t.getRow(0)
+  replace=()=>t.replaceRow(id,['edited'])
+  assert.deepEqual((await t.getRow(0)).cells,['edited'])
+})
+
+test('17-byte checkpoint capacity respects the requested recent row reservation', () => {
+  for (const recentRows of [0,1,17,1000]) for (const extra of [24,33,34,50,51,1024,8388608]) {
+    const indexBudgetBytes=24*recentRows+extra
+    const size=2**30
+    const t=new LazyTable({size,read:async()=>assert.fail()},{recentRows,indexBudgetBytes})
+    assert.equal(t.stats().stride,Math.ceil(size/Math.floor(extra/17)))
+    assert.ok(t.stats().indexBytes<=indexBudgetBytes)
+  }
+})
+
+test('a replacement during a multi-slot cache miss wins over the original read', async () => {
+  const bytes=Buffer.alloc(20*65536,'a'.repeat(126)+'\r\n')
+  let edit
+  const t=new LazyTable({size:bytes.length,async read(p,n){
+    if (edit) {
+      const run=edit
+      edit=undefined
+      run()
+    }
+    return bytes.subarray(p,p+n)
+  }},{recentRows:2})
+  const {id}=await t.getRow(0)
+  await t.getRow(bytes.length/128-1)
+  edit=()=>t.replaceRow(id,['replacement'])
+  assert.deepEqual((await t.getRow(0)).cells,['replacement'])
+  await t.close()
+})
+
+test('a cache hit protects the oldest block from the next eviction', async () => {
+  const { Reader } = await import('./dist/source.js')
+  const block=65536, size=17*block
+  const r=new Reader({size,async read(p,n){return new Uint8Array(n).fill(p/block)}},block,size)
+  for (let i=0;i<16;i++) await r.at(i*block)
+  await r.at(0)
+  await r.at(16*block)
+  assert.equal((await r.at(0))[0],0)
+  assert.equal(r.reads,17)
+  assert.equal((await r.at(block))[0],1)
+  assert.equal(r.reads,18)
+})
+
+import { Reader } from './dist/source.js'
+import { Locator } from './dist/csv.js'
+import { Dialect, Field, Record, invalid, checkEnd } from './dist/dialect.js'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+
+function seeded(seed) {
+  return n => Math.floor((seed = (Math.imul(seed,1664525)+1013904223) >>> 0) * n / 2**32)
+}
+
+test('checkedRange matches scalar transitions, error location and chunk boundaries', async () => {
+  const pick = seeded(0x473a2991)
+  for (let k=0;k<1200;k++) {
+    const d = new Dialect([',','|','\t','#',' ','~'][pick(6)], k%7!==0)
+    const bom = k%3===0 ? '\ufeff' : ''
+    const prefix = k%2 ? 'ok\r\n'.repeat(1+pick(9)) : ''
+    const from = pick(Buffer.byteLength(prefix)+1)
+    const frontier = prefix ? Buffer.byteLength(bom+prefix) : 0
+    const row = prefix.length/4
+    const width = [1,2,3,7,31,4096,4103,65536][k%8]
+    const line = 'abc'+d.delimiter+'"a""b\r\né中漢字🌍"\r\n'
+    const body = Buffer.from(bom+prefix+line.repeat(width>=4096 ? 200 : pick(4))+
+      'x'.repeat(pick(13))+d.delimiter+['"unfinished','"a"z','a"','x\r','"ä中"','é漢字',''][pick(7)])
+    if (k%4===0 || k%4===1) {
+      const start = Math.max(frontier,Buffer.byteLength(bom))
+      for (let j=0;j<3;j++) body[start+pick(body.length-start)] = pick(256)
+    }
+    const to = k%5 ? body.length : from+pick(body.length-from+1)
+    const reader = new Reader({size:body.length,async read(p,n){return body.subarray(p,p+n)}},width,body.length)
+    const locator = new Locator(reader,body.length,24,0,d)
+    async function* scalar() {
+      let state=Field, p=from, count=row
+      const skip = frontier || (await reader.hasBom(0) ? 3 : 0)
+      for await (const chunk of reader.range(from,to)) {
+        for (let i=Math.max(0,skip-p);i<chunk.length;i++) {
+          state=d.transitions[state+chunk[i]]
+          if (state>=Record) {
+            if (state!==Record) invalid(state,count,p+i)
+            count++
+            state=Field
+          }
+        }
+        p+=chunk.length
+        if (p===body.length) checkEnd(state,count,p,d.strict)
+        yield chunk
+      }
+    }
+    async function collect(iter) {
+      const chunks=[]
+      try { for await (const chunk of iter) chunks.push(chunk) }
+      catch(e) { return [chunks,e.name,e.message,e.code,e.rowIndex,e.byteOffset] }
+      return [chunks]
+    }
+    assert.deepEqual(await collect(locator.checkedRange(from,to,frontier,row)),await collect(scalar()),'case '+k)
+  }
+})
+
+test('every compact/full alignment returns the longest cached suffix in either load order', async () => {
+  const size=4097*4098, bytes=Buffer.alloc(size)
+  const source={size, async read(p,n){return bytes.subarray(p,p+Math.min(997,n))}}
+  for (let i=1;i<=4096;i++) {
+    const full=i*4097, compact=Math.floor(full/4096)*4096
+    for (const reverse of [false,true]) {
+      const r=new Reader(source,4097,size)
+      const a=()=>r.at(compact,true), b=()=>r.at(full+4096)
+      if (reverse) { await b(); await a() } else { await a(); await b() }
+      for (const p of [compact,full,compact+4095,full+4096,compact,full]) {
+        assert.equal((await r.at(p)).length,(p<full ? compact+4096 : full+4097)-p)
+      }
+      const right=compact+4096
+      const other=new Reader(source,4097,size)
+      const c=()=>other.at(right+4095,true), d=()=>other.at(full)
+      if (reverse) { await d(); await c() } else { await c(); await d() }
+      for (const p of [full,right,full+4096,right+4095,full,right]) {
+        assert.equal((await other.at(p)).length,(p<right ? full+4097 : right+4096)-p)
+      }
+    }
+  }
+})
+
+test('racing duplicate, covering and distinct loads choose victims on completion and drain on close', async () => {
+  const size=3*1048576, pending=[]
+  let closed=false
+  const bytes=Buffer.alloc(size,1)
+  const r=new Reader({size,async close(){closed=true},async read(p,n){
+    await new Promise(resolve=>pending.push(resolve))
+    assert.equal(closed,false)
+    return bytes.subarray(p,p+n)
+  }},65536,size)
+  const requests=[r.at(4100,true),r.at(4100,true),r.at(0),r.at(70000),r.at(0,false,undefined,true)]
+  // A compact view entirely inside a subsequently loaded full block.
+  pending[1]()
+  const held=await requests[1]
+  pending[2]()
+  await requests[2]
+  pending[0]()
+  assert.equal((await requests[0]).length,65536-4100)
+  assert.equal((await r.at(4100)).length,65536-4100)
+  assert.equal(r.bufs.length,2)
+  const done=r.close()
+  await assert.rejects(r.at(0),/Closed/)
+  pending[4]()
+  await requests[4]
+  assert.equal(closed,false)
+  pending[3]()
+  await Promise.all([...requests,done])
+  assert.equal(closed,true)
+  assert.equal(r.bufs.length,3)
+  assert.deepEqual(held,new Uint8Array(4092).fill(1))
+})
+
+test('retained cache backing stores stay bounded under mixed loads and eviction', async () => {
+  const m=1048576, size=5*m+13
+  const bytes=Buffer.alloc(size)
+  for (let i=0;i<size;i++) bytes[i]=i%251
+  for (const block of [1,4095,4096,5003,65536,1048575,m,m+73]) {
+    const r=new Reader({size,async read(p,n){return bytes.subarray(p,p+Math.min(8111,n))}},block,size)
+    const held=await r.at(0), bulk=await r.at(0,false,undefined,true)
+    for (let i=1;i<=40;i++) {
+      const p=(i*131101)%size
+      const view=await r.at(p,i%3===0,undefined,i%11===0)
+      assert.equal(Buffer.compare(view,bytes.subarray(p,p+view.length)),0)
+      const stores=new Set([...r.bufs,r.lastBuf].map(b=>b.buffer))
+      assert.ok([...stores].reduce((sum,b)=>sum+b.byteLength,0)<=Math.max(block,m))
+      assert.equal(r.bulkBuf?.buffer.byteLength??0,block>=4096 && block<m ? Math.min(m,size-r.bulkBase) : 0)
+    }
+    for (const view of [held,bulk]) assert.equal(Buffer.compare(view,bytes.subarray(0,view.length)),0)
+  }
+})
+
+test('index budgets at the hot-row cutoff include tiny sources and a split BOM', async () => {
+  for (const indexBudgetBytes of [24,25,47,48,65,256,4095,65536]) {
+    const cutoff=Math.floor(indexBudgetBytes/24)
+    for (const size of [0,1,3,63,64,65,8193,Number.MAX_SAFE_INTEGER]) {
+      const data=size===3 ? Buffer.from('\ufeff') : Buffer.alloc(Math.min(size,65),97)
+      const source={size,async read(p,n){return data.subarray(p,p+n)}}
+      const make=recentRows=>new LazyTable(source,{indexBudgetBytes,recentRows,cacheBytes:1,strict:true})
+      assert.throws(()=>make(cutoff),RangeError)
+      for (const hot of new Set([0,cutoff-1])) {
+        const t=make(hot)
+        assert.ok(t.stats().indexBytes<=indexBudgetBytes)
+        if (size<=65) assert.equal(await t.validate(),size===0 || size===3 ? 0 : 1)
+        await t.close()
+      }
+    }
+  }
+})
+
+test('strict and loose validation after edits agree across abort, retry and late lookup', async () => {
+  const m=1048576
+  for (const suffix of ['last','"x"y','"a\xff','x\r']) {
+    const bytes=Buffer.from('first\na\n"'+ 'x'.repeat(m)+'"\r\n'+suffix,'latin1')
+    const results=[]
+    for (const strict of [false,true]) {
+      const c=new AbortController()
+      const t=new LazyTable({size:bytes.length,async read(p,n){
+        if (p===m) c.abort()
+        return bytes.subarray(p,p+n)
+      }},{strict})
+      t.replaceRow((await t.getRow(0)).id,['new'])
+      t.appendRow(['tail'])
+      await assert.rejects(t.validate(c),{name:'AbortError'})
+      assert.equal(t.stats().indexedBytes,strict ? 8 : 6)
+      assert.equal(t.stats().indexedRows,strict ? 2 : 1)
+      try { results.push(await t.validate()) }
+      catch(e) {
+        assert.equal(e.name,'CsvSyntaxError')
+        results.push([e.code,e.rowIndex,e.byteOffset])
+      }
+      if (suffix==='last') {
+        assert.equal(results.at(-1),4)
+        assert.deepEqual((await t.getRow(3)).cells,['last'])
+        assert.deepEqual((await t.getRow(4)).cells,['tail'])
+      } else assert.equal(results.at(-1)[1],3)
+      await t.close()
+    }
+    assert.deepEqual(results[0],results[1])
+  }
+})
+
+test('seeded array model mixes edits, validation, aborts and stream/save snapshots',async()=>{
+  const pick=seeded(0x98d0ae17)
+  const dir=await mkdtemp('./.model-')
+  try {
+    for (let run=0;run<24;run++) {
+      const model=Array.from({length:12},(_,i)=>['row'+i])
+      const encode=()=>model.map(cells=>cells.map(s=>/[,"\n]/.test(s) ? '"'+s.replaceAll('"','""')+'"' : s).join(',')+'\n').join('')
+      const t=table(encode(),{cacheBytes:[1,5,4097,65536][run%4],strict:!!(run%2),indexBudgetBytes:72,recentRows:run%3})
+      for (let step=0;step<80;step++) {
+        const i=pick(model.length), cells=['n'+step,['a,b','x"y','\n','中'][pick(4)]]
+        const get=async()=>{
+          const row=await t.getRow(i)
+          assert.deepEqual(row.cells,model[i],run+'/'+step)
+          return row.id
+        }
+        switch (pick(9)) {
+          case 0: t.insertBefore(await get(),cells); model.splice(i,0,cells); break
+          case 1: if (model.length>1) { t.deleteRow(await get()); model.splice(i,1) } break
+          case 2: t.replaceRow(await get(),cells); model[i]=cells; break
+          case 3: t.appendRow(cells); model.push(cells); break
+          case 4: assert.equal(await t.validate(),12); break
+          case 5: {
+            const signal=AbortSignal.abort()
+            await assert.rejects(pick(2) ? t.validate({signal}) : t.getRow(i,{signal}),{name:'AbortError'})
+            break
+          }
+          case 6: {
+            const file=dir+'/'+run+'-'+step
+            await t.save(file)
+            assert.equal(await readFile(file,'utf8'),encode(),file)
+            break
+          }
+          case 7: {
+            const expected=encode(), stream=t.stream()
+            t.appendRow(cells)
+            model.push(cells)
+            assert.equal((await buffer(stream)).toString(),expected)
+            break
+          }
+          default: await get()
+        }
+      }
+      assert.equal((await buffer(t.stream())).toString(),encode())
+      await t.close()
+    }
+  } finally { await rm(dir,{recursive:true,force:true}) }
+})
+
+test('held stream and reader bytes survive one-byte eviction and an in-flight replacement', async () => {
+  const bytes=Buffer.from('abc\ndef\n')
+  for (const strict of [false,true]) {
+    let edit
+    const t=new LazyTable({size:bytes.length,async read(p,n){
+      if (p===1 && edit) edit()
+      return bytes.subarray(p,p+n)
+    }},{strict,cacheBytes:1,recentRows:1})
+    const {id}=await t.getRow(0)
+    const held=await t.reader.at(0)
+    const snapshot=t.chunks()
+    const first=(await snapshot.next()).value
+    await t.validate()
+    edit=()=>{ edit=undefined; t.replaceRow(id,['new']) }
+    assert.deepEqual((await t.getRow(0)).cells,['new'])
+    assert.equal(edit,undefined)
+    const parts=[first]
+    for await (const part of snapshot) parts.push(part)
+    assert.deepEqual(Buffer.concat(parts),bytes)
+    assert.equal(held[0],97)
+    assert.equal((await buffer(t.stream())).toString(),'new\ndef\n')
+    await t.close()
+  }
+})

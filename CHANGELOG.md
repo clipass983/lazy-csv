@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+- Cache up to 16 recently used input blocks for repeated and nearby lookups.
+- Scan in 1 MiB blocks by default during validation.
+- Fit more fixed checkpoints into the index budget using their actual 17-byte size.
+- Speed up strict streaming of unindexed ranges with the same fast scanner as indexed lookups.
+- Clarify that `validate()` always checks RFC 4180 and UTF-8 strictly regardless of the opening mode.
+
 ## 0.3.0
 - Keep confirmed record boundaries from completed scan blocks when a lookup is cancelled or fails.
 - Fix edited row positions and open-ended iteration near `Number.MAX_SAFE_INTEGER`.

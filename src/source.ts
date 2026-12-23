@@ -14,9 +14,25 @@ const arrayKind = Object.getOwnPropertyDescriptor(
 export class Reader {
   bytesRead = 0
   reads = 0
-  private base = -1
-  private cache: Uint8Array = new Uint8Array()
-  constructor(private readonly source: Source, readonly block: number, readonly size: number) {}
+  private lastBase = 0
+  private lastEnd = 0
+  private lastBuf!: Uint8Array
+  private bases: Float64Array
+  private ends: Float64Array
+  private ages: Float64Array
+  private bufs: Uint8Array[] = []
+  private clock = 0
+  private bulkBase = -1
+  private bulkBuf?: Uint8Array
+
+  constructor(private readonly source: Source, readonly block: number, readonly size: number) {
+    // At most 16 regular slots retain <= max(block, 1 MiB) total payload.
+    // Only 4 KiB <= block < 1 MiB also retains a separate 1 MiB bulk block.
+    const slots = block < 4096 ? 1 : Math.max(1, Math.min(16, Math.floor(1048576 / block)))
+    this.bases = new Float64Array(slots)
+    this.ends = new Float64Array(slots)
+    this.ages = new Float64Array(slots)
+  }
 
   private checkSize() {
     if (this.source.size !== this.size) throw Error('Source size changed')
@@ -32,24 +48,78 @@ export class Reader {
     await this.source.close?.()
   }
 
-  async at(offset: number, compact = false, signal?: AbortSignal) {
+  async at(offset: number, compact = false, signal?: AbortSignal, bulk = false) {
     signal?.throwIfAborted()
     if (this.closed) throw Error('Closed table')
     this.checkSize()
-    const relative = offset - this.base
-    if (relative >= 0 && relative < this.cache.length) return this.cache.subarray(relative)
-    // Short indexed seeks share the same single cache slot as sequential reads.
-    const width = compact ? Math.min(4096, this.block) : this.block
-    const base = Math.floor(offset / width) * width
+    if (bulk && this.block >= 4096 && this.block < 1048576) return this.bulk(offset, signal)
+    // Consecutive hits leave the same slot most recently used.
+    if (offset >= this.lastBase && offset < this.lastEnd) return this.lastBuf.subarray(offset - this.lastBase)
+    return this.lookup(offset, compact, signal)
+  }
+
+  private async bulk(offset: number, signal?: AbortSignal) {
+    const base = Math.floor(offset / 1048576) * 1048576
+    if (base !== this.bulkBase) {
+      const data = await this.load(base, 1048576, signal)
+      this.bulkBase = base
+      this.bulkBuf = data
+    }
+    return this.bulkBuf!.subarray(offset - base)
+  }
+
+  private async lookup(offset: number, compact: boolean, signal?: AbortSignal) {
+    const { bases, ends, ages, bufs } = this
+    let slot = -1, end = offset
+    for (let i = 0; i < ends.length; i++) {
+      if (bases[i] <= offset && ends[i] > end) {
+        slot = i
+        end = ends[i]
+      }
+    }
+    if (slot < 0) {
+      const width = compact ? Math.min(4096, this.block) : this.block
+      const base = Math.floor(offset / width) * width
+      const data = await this.load(base, width, signal)
+      // Choose after awaiting, since another read may have populated a slot.
+      let victim = 0
+      end = base + data.length
+      for (let i = 0; i < ages.length; i++) {
+        if (ages[i] < ages[victim]) victim = i
+        if (bases[i] <= offset && ends[i] >= end) {
+          slot = i
+          end = ends[i]
+        }
+      }
+      if (slot < 0) {
+        slot = victim
+        bases[slot] = base
+        ends[slot] = end
+        bufs[slot] = data
+      }
+    }
+    // Clip the fast window for overlapping, differently aligned blocks.
+    let limit = ends[slot]
+    for (let i = 0; i < ends.length; i++) {
+      if (ends[i] > ends[slot]) limit = Math.min(limit, bases[i])
+    }
+    ages[slot] = ++this.clock
+    this.lastBase = bases[slot]
+    this.lastEnd = limit
+    this.lastBuf = bufs[slot]
+    return this.lastBuf.subarray(offset - this.lastBase)
+  }
+
+  private async load(base: number, width: number, signal?: AbortSignal) {
     this.active++
     try {
-      return await this.load(base, offset, width, signal)
+      return await this.readBlock(base, width, signal)
     } finally {
       if (!--this.active) this.drained?.()
     }
   }
 
-  private async load(base: number, offset: number, width: number, signal?: AbortSignal) {
+  private async readBlock(base: number, width: number, signal?: AbortSignal) {
     const length = Math.min(width, this.size - base)
     const data = new Uint8Array(length)
     for (let n = 0; n < length;) {
@@ -62,15 +132,13 @@ export class Reader {
       signal?.throwIfAborted()
       n += part.length
     }
-    this.base = base
-    this.cache = data
-    return data.subarray(offset - base)
+    return data
   }
 
-  async hasBom(offset: number, compact = false, signal?: AbortSignal) {
-    return this.size - offset >= 3 && (await this.at(offset, compact, signal))[0] === 239 &&
-      (await this.at(offset+1, compact, signal))[0] === 187 &&
-      (await this.at(offset+2, compact, signal))[0] === 191
+  async hasBom(offset: number, compact = false, signal?: AbortSignal, bulk = false) {
+    return this.size - offset >= 3 && (await this.at(offset, compact, signal, bulk))[0] === 239 &&
+      (await this.at(offset+1, compact, signal, bulk))[0] === 187 &&
+      (await this.at(offset+2, compact, signal, bulk))[0] === 191
   }
 
   // Internal view for decoding. Never expose the cache itself to stream users.

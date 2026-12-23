@@ -11,7 +11,7 @@ export interface Options {
   strict?: boolean
   /** Resident index ceiling (default 8 MiB). Like stats().indexBytes, excludes temporary buffers. Allow 24 bytes per recent row plus 24. */
   indexBudgetBytes?: number
-  /** Positive byte limit for one cached input block (default 64 KiB). */
+  /** Positive byte limit per regular cache block (default 64 KiB). */
   cacheBytes?: number
   /** Recent row locations to keep within the index budget (default 0). */
   recentRows?: number
@@ -103,7 +103,8 @@ export class TableCore {
     }
   }
 
-  /** Strictly validate the immutable source and return its original row count. */
+  /** Always perform strict RFC 4180 and UTF-8 validation regardless of the open-time strict option.
+   * Return the original row count before edits. */
   validate({ signal }: { signal?: AbortSignal } = {}): Promise<number> {
     return this.enqueue(() => this.locator.validate(signal))
   }
