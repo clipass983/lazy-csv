@@ -102,6 +102,7 @@ const STR = {
     step1: "1. CSVを用意する", step2: "2. 行へ移動する", step3: "3. 結果",
     naive: "通常（全件読み込み・初回計測）", speedup: "通常の全件読み込みと比べて約{×}倍速い",
     speedupSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得のみ {jump}。読取量はファイル全体の約1/{read}です。",
+    speedupSubCached: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得のみ {jump}。読取量は0 B（キャッシュから取得）です。",
     measuring: "通常方式の時間を計測中…",
     firstAccess: "初回は索引を作りながら読むため、通常方式より時間がかかります",
     firstAccessSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得のみ {jump}（索引作成込み）。「ランダムな行」など2回目以降の取得で速度比が出ます。"
@@ -122,6 +123,7 @@ const STR = {
     step1: "1. Prepare a CSV", step2: "2. Jump to a row", step3: "3. Result",
     naive: "Naive (read everything, measured once)", speedup: "About {×}× faster than reading the whole file",
     speedupSub: "Naive {naive} (read and split everything) / this row fetch alone {jump}. Bytes read: about 1/{read} of the file.",
+    speedupSubCached: "Naive {naive} (read and split everything) / this row fetch alone {jump}. Bytes read: 0 B (served from cache).",
     measuring: "Measuring the naive approach…",
     firstAccess: "The first fetch builds the index, so it is slower than the naive read",
     firstAccessSub: "Naive {naive} (read and split everything) / this fetch alone {jump} (including index building). Fetch another row to see the speedup."
@@ -195,13 +197,13 @@ function render() {
   if (naiveMs != null) metric(s.naive, duration(naiveMs));
   const ratio = $("ratio");
   ratio.replaceChildren();
-  if (naiveMs != null && lastJumpMs > 0 && measurement && measurement.read > 0) {
+  if (naiveMs != null && lastJumpMs > 0 && measurement) {
     const times = naiveMs / lastJumpMs;
     const timesText = times >= 100 ? fmt(Math.round(times))
       : times >= 10 ? times.toFixed(1) : times.toFixed(2);
     const sub = document.createElement("span");
     sub.className = "sub2";
-    sub.textContent = s.speedupSub
+    sub.textContent = (measurement.read > 0 ? s.speedupSub : s.speedupSubCached)
       .replace("{naive}", duration(naiveMs))
       .replace("{jump}", duration(lastJumpMs))
       .replace("{read}", fmt(Math.max(1, Math.round(size / measurement.read))));
