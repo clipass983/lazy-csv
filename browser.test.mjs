@@ -218,24 +218,34 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 
-function demo() {
+function demo(open = openBlob, language = 'en') {
   const html = readFileSync(new URL('./demo/index.html', import.meta.url), 'utf8')
   const script = html.split('<script type="module">')[1].split('</script>')[0]
   const controls = {}
   const element = () => ({
     classList: { toggle() {} }, addEventListener() {}, replaceChildren() {}, append() {},
+    dataset: {}, setAttribute() {},
     set value(v) { this.text = String(v).replace(/\r\n?/g, '\n') },
     get value() { return this.text }
   })
+  const buttons = ['ja', 'en'].map(lang => {
+    const button = element()
+    button.dataset.lang = lang
+    return button
+  })
   const document = {
-    documentElement: {}, querySelectorAll: () => [], createElement: element,
+    documentElement: {}, querySelectorAll: () => buttons, createElement: element,
     getElementById: id => controls[id] ??= element()
   }
   runInNewContext(script.replace(/import .*openBlob.*;/, ''), {
-    document, navigator: {language:'en'}, openBlob, performance, AbortController
+    document, navigator: {language}, openBlob: open, performance, AbortController
   })
-  return { controls, async load(csv) {
+  return { controls, buttons, async load(csv) {
     controls.file.files = [new File([csv], 'input.csv')]
+    controls.file.onchange()
+    await nextTurn()
+  }, async loadBlob(blob) {
+    controls.file.files = [blob]
     controls.file.onchange()
     await nextTurn()
   }}
@@ -279,4 +289,75 @@ test('Blob one-shot reads and edits by current position', async () => {
   await csv.deleteRowAt(2)
   assert.deepEqual(await bytes(csv.stream()), encode('first\nsecond\n'))
   await csv.close()
+})
+
+test('demo hides and disables the editor while a retry is reading, in both languages', async () => {
+  for (const [language, reading, apply] of [
+      ['en', 'Reading', 'Apply to row'], ['ja', '読み込み中', 'この行に反映']]) {
+    let armed = false, release
+    const gate = new Promise(resolve => { release = resolve })
+    class GatedBlob extends Blob {
+      slice(...args) {
+        const part = super.slice(...args)
+        return armed
+          ? { arrayBuffer: async () => { await gate; return part.arrayBuffer() } }
+          : part
+      }
+    }
+    const {controls, buttons, loadBlob} = demo(
+      (blob, options) => openBlob(blob, {...options, cacheBytes: 4}), language)
+    // The filler keeps row 1 out of the cache after the invalid jump
+    // scans to EOF, so the retry really waits on the gated read.
+    await loadBlob(new GatedBlob(['a,1\nm,5\n' + 'x,9\n'.repeat(100)]))
+    assert.equal(controls.editor.hidden, false)
+    assert.equal(controls.cell.value, 'a')
+    const seek = n => {
+      controls.rownum.valueAsNumber = n
+      controls.seek.onsubmit({preventDefault() {}})
+    }
+    seek(1000)
+    await nextTurn()
+    assert.equal(controls.editor.hidden, true)
+    armed = true
+    seek(1)
+    await nextTurn()
+    assert.ok(controls.out.textContent.includes(reading), controls.out.textContent)
+    assert.equal(controls.editor.hidden, true)
+    assert.equal(controls.cell.disabled, true)
+    assert.equal(controls.apply.disabled, true)
+    buttons.find(b => b.dataset.lang !== language).onclick()
+    assert.equal(controls.editor.hidden, true)
+    assert.equal(controls.cell.disabled, true)
+    assert.equal(controls.apply.disabled, true)
+    buttons.find(b => b.dataset.lang === language).onclick()
+    assert.equal(controls.apply.textContent, apply)
+    release()
+    await nextTurn()
+    await nextTurn()
+    assert.equal(controls.editor.hidden, false)
+    assert.equal(controls.cell.disabled, false)
+    assert.equal(controls.apply.disabled, false)
+    assert.equal(controls.cell.value, 'm')
+  }
+})
+
+test('wrong argument shapes reject instead of selecting defaults', async () => {
+  const blob = new Blob(['x\ty\n'])
+  for (const bad of ['\t', null, [], 42, AbortSignal.abort()]) {
+    assert.throws(() => openBlob(blob, bad), TypeError)
+    await assert.rejects(readRow(blob, 0, bad), TypeError)
+    await assert.rejects(readRows(blob, [0], bad), TypeError)
+  }
+  assert.throws(() => openBlob(blob, '\t'),
+    /Expected options object; for TSV pass \{ delimiter: '\\t' \}/)
+  for (const bad of ['', 42, null, {}])
+    await assert.rejects(readRows(blob, bad), /Expected positions to be an array/)
+  assert.deepEqual(await readRow(blob, 0, { delimiter: '\t', unknownKey: 1 }), ['x', 'y'])
+
+})
+
+
+test('invalid positions name the expected shape', async () => {
+  await assert.rejects(readRow(new Blob(['a\n']), Symbol()),
+    { name: 'RangeError', message: /Invalid row Symbol\(\)/ })
 })

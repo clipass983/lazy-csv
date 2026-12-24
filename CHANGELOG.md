@@ -1,8 +1,20 @@
 # Changelog
 
+## 0.5.1
+- `ByteReadable.setEncoding` is now a type error, so byte chunks cannot silently become strings. Widen to `Readable` for text.
+- Wrong-shaped JavaScript arguments that would silently select defaults now throw a `TypeError`: a bare delimiter string such as `openCsv(path, '\t')`, non-array `positions`, and non-boolean `checkFileChanges` or `overwrite`. Unknown option keys are still allowed.
+- Cell edits accept narrow string arrays such as `('Tokyo' | 'Kyoto')[]` and generic nonempty tuples in TypeScript. A statically empty tuple is a type error (`appendRow([])`), and a dynamic empty array still throws at runtime.
+- `ByteReadable` `'data'` listeners (`on`, `once`, `addListener`, `prependListener`, `prependOnceListener`, `removeListener`, `off`) are typed as receiving `Uint8Array`, as are `emit('data', ...)` and `listeners('data')`; a string listener is a type error. The stream remains assignable to `Readable` and works with `pipe` and `pipeline`.
+- Fluent `ByteReadable` methods (`pause`, `resume`, `unpipe`, `wrap`, `destroy`, `removeAllListeners`, `setMaxListeners`) keep the byte type when chained, so `stream.pause().setEncoding('utf8')` is also a type error; widen to `Readable` first for text. Standard events keep their argument types, so `'error'` listeners receive an `Error`.
+- A `Symbol` row position now reports `Invalid row Symbol()` as a `RangeError` instead of failing while formatting the message.
+- The demo hides and disables the row editor while a retry is reading, so input typed during the wait is not silently discarded.
+- `validate()` documentation now matches behavior: strict UTF-8 and this library's CSV dialect, not RFC 4180 conformance, delimiter choice or column counts.
+- Demo speed-ratio captions now say "last row fetch" instead of attributing the previous fetch to the current operation.
+- CI workflow runs with `contents: read` permissions.
+
 ## 0.5.0
 
-- **Breaking (TypeScript)** Hand-built IDs, object spreads and IDs widened to plain row shapes no longer satisfy `RowId`. Keep the issued object typed as `RowId`.
+- **Breaking (TypeScript)** Hand-built IDs, direct object spreads and IDs widened to plain row shapes no longer satisfy `RowId`. Keep the issued object typed as `RowId`. Copies made through generic helpers or `structuredClone` may still type-check, but are rejected at runtime as unknown rows.
 - **Breaking (TypeScript)** Node stream iteration now yields `Uint8Array`, and `read()` returns `Uint8Array | null`. Code assuming strings, Buffer-specific methods or an unconditional read result may fail to compile.
 
 ## 0.4.3

@@ -61,6 +61,52 @@ export class RowTooLargeError extends RangeError {
   }
 }
 
+/**
+ * Cells for an edit: a nonempty tuple, or an ordinary array whose element
+ * type may be narrower than `string`. A statically empty tuple is rejected;
+ * a dynamic array that turns out empty is rejected at runtime.
+ */
+type Cells<T extends readonly string[]> =
+  readonly [string, ...string[]] | (T['length'] extends 0 ? never : T)
+
+function isSignal(value: unknown): value is AbortSignal {
+  return typeof value === 'object' && value !== null &&
+    typeof (value as AbortSignal).aborted === 'boolean' &&
+    typeof (value as AbortSignal).throwIfAborted === 'function'
+}
+
+/**
+ * Reject options that are not an object before destructuring, so a stray
+ * string, array or AbortSignal cannot silently select the defaults.
+ * Unknown keys are allowed.
+ */
+export function checkOptions(value: unknown, label = 'options',
+    hints: { string?: string, boolean?: string } = {}): void {
+  if (value === undefined) return
+  if (isSignal(value))
+    throw TypeError(`Expected ${label} object, got an AbortSignal`)
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    const hint = typeof value === 'string' ? hints.string
+      : typeof value === 'boolean' ? hints.boolean : undefined
+    throw TypeError(`Expected ${label} object` + (hint ? `; ${hint}` : ''))
+  }
+}
+
+export function checkPositions(positions: unknown): asserts positions is readonly number[] {
+  if (!Array.isArray(positions))
+    throw TypeError('Expected positions to be an array of row numbers')
+}
+
+// String() accepts Symbols; a template literal does not. Never let
+// formatting an invalid index replace the intended RangeError.
+function describe(value: unknown): string {
+  try {
+    return String(value)
+  } catch {
+    return typeof value
+  }
+}
+
 const encoder = new TextEncoder()
 // Strip only the file BOM. Later rows may start with a literal U+FEFF.
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
@@ -80,10 +126,12 @@ export class TableCore {
   private closing?: Promise<void>
   private queue = Promise.resolve()
 
-  constructor(source: Source, {
-    indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0,
-    maxRowBytes = Number.MAX_SAFE_INTEGER, delimiter, strict
-  }: Options = {}) {
+  constructor(source: Source, options: Options = {}) {
+    checkOptions(options, 'options', { string: "for TSV pass { delimiter: '\\t' }" })
+    const {
+      indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0,
+      maxRowBytes = Number.MAX_SAFE_INTEGER, delimiter, strict
+    } = options
     const size = source.size
     for (const [name, n] of Object.entries({ 'source.size': size, indexBudgetBytes, cacheBytes, recentRows, maxRowBytes }))
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError(name + " must be a nonnegative safe integer")
@@ -112,7 +160,7 @@ export class TableCore {
   async getRow(n: number, { signal }: { signal?: AbortSignal } = {}): Promise<Row> {
     const row = await this.lookup(n, signal)
     signal?.throwIfAborted()
-    if (!row) throw RangeError(`Row ${n} is out of range (positions are zero-based and include the header)`)
+    if (!row) throw RangeError(`Row ${describe(n)} is out of range (positions are zero-based and include the header)`)
     return row
   }
 
@@ -126,7 +174,7 @@ export class TableCore {
     this.check()
     if (!Number.isSafeInteger(start) || start < 0 ||
         (end !== undefined && (!Number.isSafeInteger(end) || end < start)))
-      throw RangeError(`Invalid row range (start=${start}, end=${end}): ` +
+      throw RangeError(`Invalid row range (start=${describe(start)}, end=${describe(end)}): ` +
         'start and end must be nonnegative safe integers with start <= end ' +
         '(positions are zero-based and include the header)')
     const revision = this.revision
@@ -145,9 +193,12 @@ export class TableCore {
   }
 
   /**
-   * Strictly validate the whole original input (RFC 4180 and UTF-8),
-   * regardless of the `strict` option, and return its original row count.
-   * Edits are not included. Rows are not materialized.
+   * Strictly validate the whole original input: UTF-8 and this library's
+   * CSV dialect (LF or CRLF records, the configured delimiter, varying
+   * column counts allowed), regardless of the `strict` option. Returns
+   * the original row count. This does not certify RFC 4180 conformance,
+   * delimiter choice or column counts. Edits are not included and rows
+   * are not materialized.
    */
   // Always strict, even on a loose table. Counts original rows.
   validate({ signal }: { signal?: AbortSignal } = {}): Promise<number> {
@@ -169,7 +220,7 @@ export class TableCore {
     return this.enqueue(async () => {
       signal?.throwIfAborted()
       if (!Number.isSafeInteger(n) || n < 0)
-        throw RangeError(`Invalid row ${n}: positions must be nonnegative safe integers, ` +
+        throw RangeError(`Invalid row ${describe(n)}: positions must be nonnegative safe integers, ` +
           'zero-based and including the header')
       // Edits can shift n during either await.
       for (;;) {
@@ -213,7 +264,7 @@ export class TableCore {
   private copy(cells: readonly string[]) {
     this.check()
     const length = Array.isArray(cells) ? cells.length : 0
-    if (!length) throw TypeError("Expected cells")
+    if (!length) throw TypeError('Expected at least one string cell')
     const values = new Array<string>(length)
     for (let i = 0; i < length; i++) {
       const cell = cells[i]
@@ -227,8 +278,8 @@ export class TableCore {
   }
 
   /** Replace the row currently at position `n`. Await each positional edit in order. */
-  async replaceRowAt(n: number, cells: readonly string[]) {
-    this.replaceRow((await this.getRow(n)).id, cells)
+  async replaceRowAt<T extends readonly string[]>(n: number, cells: Cells<T>) {
+    this.replaceRow((await this.getRow(n)).id, cells as readonly string[])
   }
 
   /** Delete the row currently at position `n`. Await each positional edit in order. */
@@ -237,13 +288,13 @@ export class TableCore {
   }
 
   /** Insert a row before the row currently at position `n`. Returns the new row's ID. */
-  async insertBeforeAt(n: number, cells: readonly string[]) {
-    return this.insertBefore((await this.getRow(n)).id, cells)
+  async insertBeforeAt<T extends readonly string[]>(n: number, cells: Cells<T>) {
+    return this.insertBefore((await this.getRow(n)).id, cells as readonly string[])
   }
 
   /** Replace the row with this ID, wherever it has shifted. Synchronous. */
-  replaceRow(id: RowId, cells: readonly string[]) {
-    this.edits.change(id, this.copy(cells))
+  replaceRow<T extends readonly string[]>(id: RowId, cells: Cells<T>) {
+    this.edits.change(id, this.copy(cells as readonly string[]))
   }
 
   /** Delete the row with this ID, wherever it has shifted. Synchronous. */
@@ -254,17 +305,17 @@ export class TableCore {
   }
 
   /** Insert a row before the row with this ID. Returns the new row's ID. Synchronous. */
-  insertBefore(id: RowId, cells: readonly string[]): RowId {
+  insertBefore<T extends readonly string[]>(id: RowId, cells: Cells<T>): RowId {
     this.check()
     if (!id) throw TypeError('Expected row ID')
-    const added = this.edits.insert(id, this.copy(cells))
+    const added = this.edits.insert(id, this.copy(cells as readonly string[]))
     this.revision++
     return added
   }
 
   /** Append a row at the end, including on an empty file. Returns the new row's ID. */
-  appendRow(cells: readonly string[]): RowId {
-    const added = this.edits.insert(undefined, this.copy(cells))
+  appendRow<T extends readonly string[]>(cells: Cells<T>): RowId {
+    const added = this.edits.insert(undefined, this.copy(cells as readonly string[]))
     this.revision++
     return added
   }
@@ -374,6 +425,7 @@ export class TableCore {
 
 
 export async function collectRows(table: TableCore, positions: readonly number[]) {
+  checkPositions(positions)
   const rows: string[][] = []
   for (const n of positions) rows.push((await table.getRow(n)).cells)
   return rows

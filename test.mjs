@@ -825,3 +825,53 @@ test('save to an existing path explains the choice without staging paths', async
   })
   assert.deepEqual((await readdir(dir)).sort(), ['in.csv', 'out.csv'])
 })
+
+test('invalid edit arguments explain themselves', () => {
+  const t = table('a\nb\n')
+  assert.throws(() => t.appendRow([]), /at least one string cell/)
+  assert.throws(() => t.appendRow([1]), /Expected string cells/)
+})
+
+test('wrong argument shapes reject instead of selecting defaults', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in.tsv')
+  await writeFile(src, 'x\ty\n')
+  // A bare delimiter string must not silently become comma options.
+  for (const bad of ['\t', null, [], 42, AbortSignal.abort()]) {
+    await assert.rejects(openCsv(src, bad), TypeError)
+    await assert.rejects(readRow(src, 0, bad), TypeError)
+    await assert.rejects(readRows(src, [0], bad), TypeError)
+    await assert.rejects(withCsv(src, () => {}, bad), TypeError)
+  }
+  await assert.rejects(openCsv(src, '\t'), /Expected options object; for TSV pass \{ delimiter: '\\t' \}/)
+  for (const bad of ['', 42, null, {}])
+    await assert.rejects(readRows(src, bad), /Expected positions to be an array/)
+  for (const bad of ['false', 1, null])
+    await assert.rejects(openCsv(src, { checkFileChanges: bad }),
+      /Expected boolean checkFileChanges option/)
+  assert.deepEqual(await readRow(src, 0, { delimiter: '\t', checkFileChanges: true }), ['x', 'y'])
+  assert.deepEqual(await readRow(src, 0, { delimiter: '\t', unknownKey: 1 }), ['x', 'y'])
+
+  const csv = await openCsv(src, { delimiter: '\t' })
+  t.after(() => csv.close())
+  await assert.rejects(csv.save(join(dir, 'out.tsv'), true), /pass \{ overwrite: true \} instead/)
+  await assert.rejects(csv.save(join(dir, 'out.tsv'), null), /Expected save options object/)
+  await assert.rejects(csv.save(join(dir, 'out.tsv'), { overwrite: 'false' }),
+    /Expected boolean overwrite option/)
+})
+
+test('invalid argument errors name the expected shape', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in.csv')
+  await writeFile(src, 'a\n')
+  await assert.rejects(readRow(src, Symbol()),
+    { name: 'RangeError', message: /Invalid row Symbol\(\)/ })
+  const csv = table('a\nb\n')
+  await assert.rejects(csv.getRow(Symbol()), { name: 'RangeError', message: /Invalid row Symbol\(\)/ })
+  await assert.rejects(csv.rows({ start: Symbol() }).next(),
+    { name: 'RangeError', message: /Invalid row range \(start=Symbol\(\), end=undefined\)/ })
+  await assert.rejects(csv.rows({ end: Symbol() }).next(),
+    { name: 'RangeError', message: /Invalid row range \(start=0, end=Symbol\(\)\)/ })
+})

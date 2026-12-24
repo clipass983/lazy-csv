@@ -101,8 +101,8 @@ const STR = {
     row: "行番号", edited: "変更済み",
     step1: "1. ファイルを選ぶか CSV を作る", step2: "2. 行へ移動する", step3: "3. 結果",
     naive: "全文読込と LF 分割（1回計測）", speedup: "全文読込と LF 分割にかかった時間は行取得の約{×}倍",
-    speedupSub: "全文読込と LF 分割 {naive} ／ 行取得のみ {jump}。今回の読取量はファイルの約1/{read}です。",
-    speedupSubCached: "全文読込と LF 分割 {naive} ／ 行取得のみ {jump}。今回の読取量は0 B（キャッシュ）です。",
+    speedupSub: "全文読込と LF 分割 {naive} ／ 行取得のみ {jump}。前回の行取得の読取量はファイルの約1/{read}です。",
+    speedupSubCached: "全文読込と LF 分割 {naive} ／ 行取得のみ {jump}。前回の行取得の読取量は0 B（キャッシュ）です。",
     measuring: "全文読込と LF 分割を計測中…",
     firstAccess: "今回は全文を読んで LF で分割する方が速い結果でした",
     firstAccessSub: "全文読込と LF 分割 {naive} ／ 行取得のみ {jump}。別の行に移ると、作成済みの索引を再利用します。"
@@ -122,8 +122,8 @@ const STR = {
     row: "Row", edited: "Edit applied",
     step1: "1. Choose a file or generate a CSV", step2: "2. Jump to a row", step3: "3. Result",
     naive: "Read all and split on LF (timed once)", speedup: "Reading and splitting the file took about {×}× as long as fetching the row",
-    speedupSub: "Full read and LF split {naive} / row fetch alone {jump}. This operation read about 1/{read} of the file.",
-    speedupSubCached: "Full read and LF split {naive} / row fetch alone {jump}. This operation read 0 B from the file (cache hit).",
+    speedupSub: "Full read and LF split {naive} / row fetch alone {jump}. The last row fetch read about 1/{read} of the file.",
+    speedupSubCached: "Full read and LF split {naive} / row fetch alone {jump}. The last row fetch read 0 B from the file (cache hit).",
     measuring: "Timing a full read and split on LF…",
     firstAccess: "Reading and splitting the file was faster this time",
     firstAccessSub: "Full read and LF split {naive} / row fetch alone {jump}. Try another row to reuse the index."
@@ -164,10 +164,13 @@ function render() {
   // Disabling a focused button can scroll to the top. run() guards re-entry.
   for (const id of ["last","rand","rownum","go"]) $(id).disabled = !table || count === 0;
   $("cancel").hidden = !controller;
-  // A failed or cancelled jump must not leave the previous row editable:
-  // the input shows the target, so show the failure until a jump succeeds.
+  // Only a settled row is editable. A failed, cancelled or still-reading
+  // jump must not leave the previous row editable: the input shows the
+  // target, and typing during a retry would be silently discarded when
+  // the jump resolves and overwrites the textarea.
   const failed = ["invalid","error","stopped","empty"].includes(status);
-  $("editor").hidden = !current || failed;
+  $("editor").hidden = !current || !["row","edited"].includes(status);
+  $("cell").disabled = $("apply").disabled = !!controller;
   $("out").classList.toggle("error", ["invalid","error","empty"].includes(status));
   $("out").textContent = current && !failed
     ? (["reading","counting","generating"].includes(status) ? s[status] + "…\n" : "") +

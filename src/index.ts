@@ -1,16 +1,79 @@
 import { dirname, isAbsolute, sep } from 'node:path'
 import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
-import { TableCore, collectRows, type Options } from './core.js'
+import { TableCore, checkOptions, collectRows, type Options } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
-/** Node.js `Readable` whose chunks are `Uint8Array`, as returned by `stream()`. */
-export interface ByteReadable extends Readable {
+type OtherListener = (...args: any[]) => void
+
+// Standard events keep their argument types ('data' narrowed to bytes);
+// the fallback overload excludes those literals, so a listener for another
+// event shape cannot accept string chunks for 'data' or a string 'error'.
+interface ByteEventMap {
+  close: []
+  data: [chunk: Uint8Array]
+  end: []
+  error: [err: Error]
+  pause: []
+  readable: []
+  resume: []
+}
+type ByteListener<E extends keyof ByteEventMap> = (...args: ByteEventMap[E]) => void
+type CustomEvent<E> = E extends keyof ByteEventMap ? never : E
+
+interface ByteMembers {
+  on<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
+  on<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
+  once<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
+  once<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
+  addListener<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
+  addListener<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
+  prependListener<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
+  prependListener<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
+  prependOnceListener<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
+  prependOnceListener<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
+  removeListener<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
+  removeListener<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
+  off<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
+  off<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
+  emit<E extends keyof ByteEventMap>(event: E, ...args: ByteEventMap[E]): boolean
+  emit<E extends string | symbol>(event: CustomEvent<E>, ...args: any[]): boolean
+  listeners<E extends keyof ByteEventMap>(event: E): ByteListener<E>[]
+  listeners<E extends string | symbol>(event: CustomEvent<E>): OtherListener[]
+  rawListeners<E extends keyof ByteEventMap>(event: E): ByteListener<E>[]
+  rawListeners<E extends string | symbol>(event: CustomEvent<E>): OtherListener[]
+  listenerCount<E extends keyof ByteEventMap>(event: E, listener?: ByteListener<E>): number
+  listenerCount<E extends string | symbol>(event: CustomEvent<E>, listener?: OtherListener): number
+  removeAllListeners(event?: string | symbol): this
+  /** Byte mode only: widen to `Readable` first if you need text chunks. */
+  setEncoding(encoding: never): this
+  // Fluent methods redeclared with polymorphic `this`, so chaining keeps
+  // the byte guarantee instead of widening back to plain `Readable`.
+  pause(): this
+  resume(): this
+  unpipe(destination?: NodeJS.WritableStream): this
+  wrap(stream: NodeJS.ReadableStream): this
+  destroy(error?: Error): this
+  setMaxListeners(n: number): this
   [Symbol.asyncIterator](): NodeJS.AsyncIterator<Uint8Array>
   iterator(options?: Parameters<Readable['iterator']>[0]): NodeJS.AsyncIterator<Uint8Array>
   read(size?: number): Uint8Array | null
 }
+
+/**
+ * Node.js `Readable` whose chunks are `Uint8Array`, as returned by
+ * `stream()`: async iteration, `read()` and `'data'` listeners all see
+ * bytes. It is assignable to `Readable`; widen to `Readable` first for
+ * text chunks or APIs that need the plain type.
+ */
+export type ByteReadable = Omit<Readable,
+  'on' | 'once' | 'addListener' | 'prependListener' | 'prependOnceListener' |
+  'removeListener' | 'off' | 'emit' | 'listeners' | 'rawListeners' |
+  'listenerCount' | 'removeAllListeners' | 'setEncoding' | 'pause' |
+  'resume' | 'unpipe' | 'wrap' | 'destroy' | 'setMaxListeners' |
+  'read' | 'iterator' | typeof Symbol.asyncIterator
+> & ByteMembers
 
 /** Node.js file options: the shared `Options` plus file-change detection. */
 export type FileOptions = Options & {
@@ -23,6 +86,12 @@ export type FileOptions = Options & {
 }
 
 const prepareOverwrite = new WeakMap<LazyTable, (path: string) => Promise<void>>()
+
+function checkFileOptions(options: FileOptions | undefined): void {
+  if (options?.checkFileChanges !== undefined &&
+      typeof options.checkFileChanges !== 'boolean')
+    throw TypeError('Expected boolean checkFileChanges option')
+}
 
 function cleanup(dir: string) {
   return rm(dir, { recursive: true, force: true }).catch(error => process.emitWarning(error))
@@ -42,11 +111,14 @@ export class LazyTable extends TableCore {
    * `{ overwrite: true }` the completed file atomically replaces the
    * destination, including the input file; existing metadata is not kept.
    */
-  async save(path: string, { overwrite = false }: { overwrite?: boolean } = {}): Promise<void> {
+  async save(path: string, options: { overwrite?: boolean } = {}): Promise<void> {
+    checkOptions(options, 'save options', { boolean: 'pass { overwrite: true } instead' })
+    const { overwrite = false } = options
+    if (typeof overwrite !== 'boolean') throw TypeError('Expected boolean overwrite option')
     const data = this.chunks()
     if (path.endsWith('/') || path.endsWith(sep)) throw Object.assign(new Error('Expected a file path, got a directory path'), { code: 'EISDIR', path })
     if (!isAbsolute(path)) path = process.cwd() + sep + path
-    return this.trackOutput(this.write(path, data, overwrite === true))
+    return this.trackOutput(this.write(path, data, overwrite))
   }
 
   private async write(path: string, data: AsyncIterable<Uint8Array>, overwrite: boolean) {
@@ -74,7 +146,7 @@ export class LazyTable extends TableCore {
    * unedited ranges keep their original bytes.
    */
   stream(): ByteReadable {
-    return Readable.from(this.chunks(), { objectMode: false })
+    return Readable.from(this.chunks(), { objectMode: false }) as ByteReadable
   }
 }
 
@@ -85,6 +157,7 @@ export class LazyTable extends TableCore {
  * `withCsv`. Directory paths reject with `EISDIR`.
  */
 export async function openCsv(path: string, options?: FileOptions) {
+  checkFileOptions(options)
   let file = await open(path, 'r')
   try {
     let stat = await file.stat()
