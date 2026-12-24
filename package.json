@@ -1,6 +1,6 @@
 {
   "name": "lazy-csv",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Partially read and edit huge CSV/TSV files with small memory: byte-range reads, a resumable index, diff edits, and streaming output for Node.js and browsers.",
   "keywords": [
     "csv",

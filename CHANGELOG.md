@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 - Node `close()` waits for accepted saves. Cleanup failures warn without changing the save result.
 - Node tables support `await using` through `Symbol.asyncDispose`.
 - Add optional `checkFileChanges` to Node file options (`FileOptions`) for size and modification time checks after file reads.
