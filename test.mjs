@@ -533,7 +533,7 @@ test('save matches stream byte for byte for BOM and raw ranges', async t => {
   }
 })
 
-test('withCsv handles early close, escaped work and failed opens', async t => {
+test('withCsv handles early close, drains an unreturned save and handles failed opens', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'csv-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const src = join(dir, 'in')
@@ -549,8 +549,8 @@ test('withCsv handles early close, escaped work and failed opens', async t => {
     late = table.save(join(dir, 'out')).catch(error => error)
     return 42
   }), 42)
-  assert.match((await late).message, /Closed/)
-  assert.deepEqual(await readdir(dir), ['in'])
+  assert.equal(await readFile(join(dir, 'out'), 'utf8'), 'a')
+  assert.equal(await late, undefined)
 })
 
 test('withCsv propagates late strict failure after both snapshot saves clean up', async t => {
@@ -606,4 +606,63 @@ test('invalid sizes identify the source or option', () => {
     assert.throws(() => new LazyTable(source, { [key]: -1 }), { name: 'RangeError', message: new RegExp(key) })
   assert.throws(() => new LazyTable(source, { cacheBytes: 0 }), /cacheBytes/)
   assert.throws(() => new LazyTable({ ...source, size: NaN }), /source\.size/)
+})
+
+import fsPromises, { utimes } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+
+test('async disposal drains concurrent saves even if one fails', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const existing = join(dir, 'existing')
+  await writeFile(existing, '')
+  const a = join(dir, 'a'), b = join(dir, 'b')
+  const csv = table('one')
+  const first = csv.save(a)
+  csv.appendRow(['two'])
+  const second = csv.save(b)
+  const failure = assert.rejects(csv.save(existing), { code: 'EEXIST' })
+  const closing = csv[Symbol.asyncDispose]()
+  assert.equal(closing, csv.close())
+  await assert.rejects(csv.save(join(dir, 'late')), /Closed/)
+  await closing
+  await Promise.all([first, second, failure])
+  assert.equal(await readFile(a, 'utf8'), 'one')
+  assert.equal(await readFile(b, 'utf8'), 'one\ntwo')
+})
+
+test('cleanup failure warns without replacing save success or link errors', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const out = join(dir, 'out'), csv = table('ok')
+  const error = Error('cleanup failed')
+  const warnings = []
+  const cleanup = t.mock.method(fsPromises, 'rm', async () => { throw error })
+  t.mock.method(process, 'emitWarning', warning => warnings.push(warning))
+  syncBuiltinESMExports()
+  try {
+    await csv.save(out)
+    assert.equal(await readFile(out, 'utf8'), 'ok')
+    await assert.rejects(csv.save(out), { code: 'EEXIST' })
+    assert.deepEqual(warnings, [error, error])
+  } finally {
+    cleanup.mock.restore()
+    syncBuiltinESMExports()
+    await csv.close()
+  }
+})
+
+test('checkFileChanges detects growth and same-size mtime changes on disk reads', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'in')
+  for (const changed of ['ab', 'b']) {
+    await writeFile(path, 'a')
+    await utimes(path, 10000, 10000)
+    await withCsv(path, async csv => {
+      await writeFile(path, changed)
+      await utimes(path, 10000, changed.length === 2 ? 10000 : 20000)
+      await assert.rejects(csv.getRow(0), /Source file changed/)
+    }, { checkFileChanges: true })
+  }
 })

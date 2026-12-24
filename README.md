@@ -35,7 +35,11 @@ After the insert, Tokyo moves from row 1 to row 2. Its ID still points to Tokyo,
 
 `withCsv(path, fn, options?)` returns what `fn` returns and closes the table even if `fn` throws. Await all I/O inside `fn`. With `openCsv`, you close the table yourself.
 
-Node’s `save(path)` snapshots the table when called and leaves it open. Await every save before `close()` or you can interrupt a write. It writes a temporary file in the destination directory, then creates a hard link at the requested path. This requires hard links and never overwrites a file, including the input. A crash or failed cleanup can leave a temporary directory. Cleanup errors reject the save even if the new file is already in place.
+Node’s `save(path)` snapshots the table when called and leaves it open. `close()` waits for saves already started. Await each save to catch its own errors. A save writes a temporary file in the destination directory, then creates a hard link at the requested path. This requires hard links and never overwrites a file, including the input. A crash or failed cleanup can leave a temporary directory. Cleanup failures emit a Node warning and leave the save result unchanged.
+
+On Node with `await using` support, `await using table = await openCsv(path)` calls `close()` on scope exit. Finish or cancel streams first.
+
+Node’s `openCsv` and `withCsv` accept `checkFileChanges: true` in their options (`FileOptions`). This adds a stat call after each file read and rejects if the open file’s size or modification time differs from when it was opened. It is off by default. Cached reads, path replacements and changes with matching metadata can go undetected. Keep the input immutable.
 
 `openCsv` rejects directory paths with `EISDIR`.
 

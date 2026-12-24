@@ -278,8 +278,19 @@ export class TableCore {
     return output()
   }
 
+  private outputs = new Set<Promise<void>>()
+
+  protected async trackOutput(task: Promise<void>) {
+    this.outputs.add(task)
+    try {
+      await task
+    } finally {
+      this.outputs.delete(task)
+    }
+  }
+
   close(): Promise<void> {
-    return this.closing ??= this.queue.then(() => this.reader.close())
+    return this.closing ??= Promise.allSettled([this.queue, ...this.outputs]).then(() => this.reader.close())
   }
 }
 
