@@ -6,20 +6,17 @@ function wordView(data: Uint8Array) {
     ? new Uint32Array(data.buffer, data.byteOffset, data.length >>> 2) : undefined
 }
 
-// Stop at the first record, error or scan boundary. Only the numeric cursor
-// survives the call, so streamed buffers are never held by the scanner.
+// Keep only the cursor between scans so chunks can be collected.
 function scan(data: Uint8Array, words: Uint32Array | undefined, transitions: Uint16Array,
   cursor: { i: number }, limit: number, state: number) {
   let i = cursor.i
   while (i < limit) {
-    // ASCII 35..127 excludes quotes, CR, LF and UTF-8 sequences.
-    // Only the last byte can affect whether the next field starts here.
+    // Bytes 35..127 exclude quotes, CR, LF and UTF-8 leads. Only the last can set Field.
     if (words && state <= Bare && !(i & 3)) {
       const from = i
       while (i + 4 <= limit) {
         const word = words[i >>> 2]
-        // A high bit flags non-ASCII or a byte below 35 after subtraction.
-        // The first borrowing byte already disqualifies the entire word.
+        // The first borrow already rules out the word, even if it affects later bytes.
         if ((word | (word - 0x23232323)) & 0x80808080) break
         i += 4
       }
@@ -29,8 +26,7 @@ function scan(data: Uint8Array, words: Uint32Array | undefined, transitions: Uin
       }
     }
     state = transitions[state + data[i++]]
-    // Consecutive Bare or Quoted self-loops need no dependency on the previous
-    // lookup. Keep the dialect table authoritative, even for UTF-8.
+    // Self-loops avoid dependent lookups without bypassing UTF-8 checks.
     if (state === Bare || state === Quoted) {
       const loop = state
       while (i < limit) {
@@ -40,14 +36,12 @@ function scan(data: Uint8Array, words: Uint32Array | undefined, transitions: Uin
     }
     if (state >= BareTwo) {
       if (state < Record) {
-        // The table already checked the lead byte. Only unrestricted
-        // two-continuation states can consume this pair directly.
+        // Only unrestricted continuation pairs are safe after a checked lead.
         if ((state === BareTwo || state === QuotedTwo) && i + 2 <= limit &&
             (data[i] & 0xc0) === 0x80 && (data[i+1] & 0xc0) === 0x80) {
           state = state === BareTwo ? Bare : Quoted
           i += 2
-          // E1..EC triples preserve that state. Leave restricted leads,
-          // invalid sequences and split characters to the table.
+          // E1..EC triples preserve state. Leave restricted or split sequences to the table.
           while (i + 3 <= limit && ((data[i] - 0xe1) >>> 0) < 12 &&
                  (data[i+1] & 0xc0) === 0x80 && (data[i+2] & 0xc0) === 0x80) i += 3
         }
@@ -69,8 +63,7 @@ export class Locator {
   private stride: number
   private pos = 0
   private count = 0
-  // Separate from the indexed frontier. These two scalars are always in
-  // original coordinates, even when visible positions shift after edits.
+  // The sequential hint uses original positions, independent of edits and the frontier.
   private nextRowIndex = -1
   private nextRowStart = 0
   parsed = 0
@@ -84,7 +77,7 @@ export class Locator {
     this.stride = Math.max(64, Math.ceil(size / capacity))
     const checkpoints = Math.ceil(size / this.stride)
     this.fixed = new Float64Array(2 * checkpoints)
-    // Live states are transition table offsets, each a multiple of 256.
+    // State offsets are multiples of 256, so their high byte suffices.
     this.states = new Uint8Array(checkpoints)
     this.recent = new Float64Array(3 * Math.min(size, hot))
   }
@@ -94,9 +87,7 @@ export class Locator {
       hits: this.hits, stride: this.stride, indexBytes: this.fixed.byteLength + this.states.byteLength + this.recent.byteLength }
   }
 
-  // All edited source spans are already indexed. Only the final raw range
-  // can include an unindexed suffix. Validate it without advancing the index
-  // or sharing mutable parser state with another stream or a concurrent seek.
+  // Only the final range can cross the frontier. Validate privately during concurrent seeks.
   range(from: number, to: number, appending = false): AsyncGenerator<Uint8Array, void> {
     // An open quote at EOF would swallow the separator and appended rows.
     if ((!this.dialect.strict && !appending) || to <= this.pos) return this.reader.range(from, to)
@@ -125,8 +116,7 @@ export class Locator {
     }
   }
 
-  // A strict index already proves the entire committed prefix valid. Loose
-  // checkpoints do not, so use a separate scanner with just its origin slot.
+  // Only strict checkpoints prove the prefix valid. Loose tables need a separate scan.
   async validate(signal?: AbortSignal): Promise<number> {
     signal?.throwIfAborted()
     const scan = this.dialect.strict ? this :
@@ -141,8 +131,7 @@ export class Locator {
     }
   }
 
-  // Only completed records survive an interrupted extension. Checkpoints
-  // beyond this boundary remain invisible until replay overwrites them.
+  // Publish complete rows only. Interrupted checkpoints stay invisible until replay overwrites them.
   private publish(start: number, count: number) {
     if (start > this.pos && start < this.size) {
       this.pos = start
@@ -162,7 +151,6 @@ export class Locator {
     }
     const extend = index >= this.count
     let pos = this.pos, count = this.count, start = pos, state = Field
-    // Frontier is committed only at complete record boundaries or EOF.
     if (!extend) {
       let lo = 0, hi = Math.ceil(pos / stride)
       while (lo + 1 < hi) {
@@ -174,8 +162,7 @@ export class Locator {
       count = fixed[lo*2]
       start = fixed[lo*2+1]
       state = this.states[lo] * 256
-      // Resume at the most advanced valid starting point. A checkpoint
-      // inside a huge row can still be better than the preceding row end.
+      // A checkpoint inside a long row can beat the sequential hint.
       if (index === this.nextRowIndex && this.nextRowStart > pos) {
         pos = start = this.nextRowStart
         count = index
@@ -183,8 +170,7 @@ export class Locator {
       }
     }
     const compact = !extend && stride <= 2048
-    // Check a split BOM only when starting at byte zero. No checkpoint
-    // can fall inside the prefix (minimum stride is 64).
+    // Minimum stride 64 keeps checkpoints outside even a split BOM.
     if (pos === 0 && await this.reader.hasBom(0, compact, signal, bulk)) {
       pos = 3
       this.parsed += 3
@@ -211,7 +197,6 @@ export class Locator {
           this.states[checkpoint] = state / 256
           next += stride
         }
-        // Hoist checkpoint and EOF tests out of the per-byte loop.
         const limit = Math.min(data.length, next - base)
         while (i < limit) {
           state = scan(data, words, transitions, cursor, limit, state)

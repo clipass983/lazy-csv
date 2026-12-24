@@ -1,5 +1,4 @@
-// Every parser state is the base offset of a 256-entry byte transition row.
-// A checkpoint can therefore preserve CSV, CRLF and UTF-8 state in one number.
+// A single 256-aligned offset saves CSV, CRLF and UTF-8 state at checkpoints.
 export const Field = 0, Bare = 256
 export const Quoted = 512, Closing = 768, AfterCR = 1024
 const BareUtf8 = 1280, QuotedUtf8 = BareUtf8 + 7 * 256
@@ -17,8 +16,7 @@ export class CsvSyntaxError extends SyntaxError {
   }
 }
 
-// Build separate continuation states for quoted/unquoted content. The
-// restricted second-byte ranges rule out overlongs, surrogates and > U+10FFFF.
+// Restrict second bytes to exclude overlongs, surrogates and values above U+10FFFF.
 function utf8(table: Uint16Array, base: number, resume: number) {
   const one = base, two = base + 256, three = base + 512
   const e0 = base + 768, ed = base + 1024, f0 = base + 1280, f4 = base + 1536

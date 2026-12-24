@@ -3,8 +3,7 @@ import type { Span } from './csv.js'
 export type RowId = Readonly<Span> | Readonly<{ added: number }>
 type Added = { id: RowId; cells: string[]; group: Group | undefined; block: Block }
 type Group = { span: Span; before: AddedRows; replacement?: string[] | null }
-// IDs point straight to a block. Keep splices local and adjust only block
-// offsets after it, so positional reads never need a full rebuild.
+// IDs point to blocks so splices only shift later block offsets.
 type Block = { start: number; rows: Added[] }
 const capacity = 256
 
@@ -77,12 +76,11 @@ class AddedRows {
   }
 }
 
-// Replacement and deletion groups share this empty list until their first insertion.
+// Copy on first insertion. Replacement and deletion groups share this list.
 const emptyRows = new AddedRows()
 const emptySnapshot: readonly string[][] = Object.freeze([])
 
-// Only structural edits participate in this AVL tree. Each subtree stores
-// its net change in row count, relative to immutable original row numbers.
+// Only structural edits affect the AVL subtree deltas from original row counts.
 type Shift = { group: Group; left?: Shift; right?: Shift; height: number; delta: number }
 
 function height(node?: Shift) { return node?.height ?? 0 }
@@ -140,8 +138,7 @@ export class Edits {
     return span
   }
 
-  // Keep n in visible coordinates. Undoing deletions along the path can
-  // temporarily push even a valid position past Number.MAX_SAFE_INTEGER.
+  // Keep n visible. Undoing deletions mid-search can exceed Number.MAX_SAFE_INTEGER.
   shiftAt(n: number): number | Added {
     let shift = 0
     let node = this.shifts

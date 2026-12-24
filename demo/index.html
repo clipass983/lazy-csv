@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>lazy-csv デモ — 巨大CSVを部分読み込み</title>
+<title>lazy-csv デモ — CSV の行を選んで編集</title>
 <meta name="description" content="Read and edit huge CSV files with small memory. Try it in your browser.">
 <style>
 *{box-sizing:border-box}
@@ -87,8 +87,8 @@ import { openBlob } from "./lazy-csv.js";
 
 const STR = {
   ja: {
-    title: "lazy-csv デモ — 巨大CSVを部分読み込み",
-    sub: "必要な1行だけを表示・編集できます。ファイルはブラウザ内で処理し、送信しません。",
+    title: "lazy-csv デモ — CSV の行を選んで編集",
+    sub: "行を選んで先頭のセルを書き換えます。ファイルはブラウザの外に送信しません。",
     gen: "100万行のCSVを生成（見出し別、約31 MB）",
     drop: "CSV・TSVをドロップまたは選択（UTF-8）",
     last: "最終行へ", rand: "ランダムな行", position: "行番号（0から）", go: "この行を読む",
@@ -99,34 +99,34 @@ const STR = {
     invalid: "範囲内の整数を入力してください。", empty: "ファイルが空です。", error: "エラー",
     size: "ファイル", rows: "行数（見出し含む）", read: "今回の読取量", index: "索引容量", time: "操作時間（全体）",
     row: "行番号", edited: "変更済み",
-    step1: "1. CSVを用意する", step2: "2. 行へ移動する", step3: "3. 結果",
-    naive: "通常（全件読み込み・初回計測）", speedup: "通常の全件読み込みと比べて約{×}倍速い",
-    speedupSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得のみ {jump}。読取量はファイル全体の約1/{read}です。",
-    speedupSubCached: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得のみ {jump}。読取量は0 B（キャッシュから取得）です。",
-    measuring: "通常方式の時間を計測中…",
-    firstAccess: "初回は索引を作りながら読むため、通常方式より時間がかかります",
-    firstAccessSub: "通常方式 {naive}（全件を読み込んで分割）／ 今回の行取得のみ {jump}（索引作成込み）。「ランダムな行」など2回目以降の取得で速度比が出ます。"
+    step1: "1. ファイルを選ぶか CSV を作る", step2: "2. 行へ移動する", step3: "3. 結果",
+    naive: "全文読込と LF 分割（1回計測）", speedup: "全文読込と LF 分割にかかった時間は行取得の約{×}倍",
+    speedupSub: "全文読込と LF 分割 {naive} ／ 行取得のみ {jump}。今回の読取量はファイルの約1/{read}です。",
+    speedupSubCached: "全文読込と LF 分割 {naive} ／ 行取得のみ {jump}。今回の読取量は0 B（キャッシュ）です。",
+    measuring: "全文読込と LF 分割を計測中…",
+    firstAccess: "今回は全文を読んで LF で分割する方が速い結果でした",
+    firstAccessSub: "全文読込と LF 分割 {naive} ／ 行取得のみ {jump}。別の行に移ると、作成済みの索引を再利用します。"
   },
   en: {
     title: "lazy-csv demo — read and edit one row",
-    sub: "Read and edit one row at a time. Files stay in your browser.",
+    sub: "Pick a row and edit its first cell. Your file stays in the browser.",
     gen: "Generate 1,000,000 rows plus a header (about 31 MB)",
     drop: "Drop or choose a UTF-8 CSV or TSV file",
     last: "Jump to last row", rand: "Random row", position: "Row (from 0)", go: "Read row",
     cancel: "Cancel", first: "First cell (apply changes before moving)", apply: "Apply to row",
     note: "Headers count as rows. Generation shows the last row. Local files open at row 0. Jumps scan previously unread rows and reuse the index. Last and random validate the entire local file to count rows. Display limit is 1 MiB per row. Edits stay in memory until you generate or open another file.",
-    initial: "Generate a CSV or choose a file to begin.",
+    initial: "Generate a CSV or choose a file.",
     generating: "Generating", reading: "Reading", counting: "Counting rows", stopped: "Cancelled",
     invalid: "Enter a whole number within the row range.", empty: "The file is empty.", error: "Error",
     size: "File", rows: "Rows (incl. header)", read: "Read this operation", index: "Index allocated", time: "Operation time (total)",
     row: "Row", edited: "Edit applied",
-    step1: "1. Prepare a CSV", step2: "2. Jump to a row", step3: "3. Result",
-    naive: "Naive (read everything, measured once)", speedup: "About {×}× faster than reading the whole file",
-    speedupSub: "Naive {naive} (read and split everything) / this row fetch alone {jump}. Bytes read: about 1/{read} of the file.",
-    speedupSubCached: "Naive {naive} (read and split everything) / this row fetch alone {jump}. Bytes read: 0 B (served from cache).",
-    measuring: "Measuring the naive approach…",
-    firstAccess: "The first fetch builds the index, so it is slower than the naive read",
-    firstAccessSub: "Naive {naive} (read and split everything) / this fetch alone {jump} (including index building). Fetch another row to see the speedup."
+    step1: "1. Choose a file or generate a CSV", step2: "2. Jump to a row", step3: "3. Result",
+    naive: "Read all and split on LF (timed once)", speedup: "Reading and splitting the file took about {×}× as long as fetching the row",
+    speedupSub: "Full read and LF split {naive} / row fetch alone {jump}. This operation read about 1/{read} of the file.",
+    speedupSubCached: "Full read and LF split {naive} / row fetch alone {jump}. This operation read 0 B from the file (cache hit).",
+    measuring: "Timing a full read and split on LF…",
+    firstAccess: "Reading and splitting the file was faster this time",
+    firstAccessSub: "Full read and LF split {naive} / row fetch alone {jump}. Try another row to reuse the index."
   }
 };
 const $ = id => document.getElementById(id);
@@ -161,8 +161,7 @@ function render() {
     b.classList.toggle("on", active);
     b.setAttribute("aria-pressed", active);
   }
-  // Buttons stay enabled during an operation (run() ignores re-entry):
-  // disabling the focused button drops focus and the browser scrolls to top.
+  // Disabling a focused button can scroll to the top. run() guards re-entry.
   for (const id of ["last","rand","rownum","go"]) $(id).disabled = !table || count === 0;
   $("cancel").hidden = !controller;
   $("editor").hidden = !current;
@@ -276,8 +275,7 @@ async function jump(n, signal) {
 }
 
 function measureNaive(blob) {
-  // Time the ordinary approach once: read the whole file and split it.
-  // Skipped for large files, where doing this could exhaust memory.
+  // Reading and splitting large files can exhaust browser memory.
   if (blob.size > 67108864 || typeof setTimeout !== "function") return;
   setTimeout(async () => {
     if (blob !== currentBlob || naiveMs != null) return;

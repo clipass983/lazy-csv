@@ -5,17 +5,11 @@ import { Edits, type RowId } from './edits.js'
 export type { RowId, Source }
 
 export interface Options {
-  /** Tab or one printable ASCII character other than a double quote. */
   delimiter?: string
-  /** Validate UTF-8, quote placement and record terminators as input is consumed. */
   strict?: boolean
-  /** Resident index ceiling (default 8 MiB). Like stats().indexBytes, excludes temporary buffers. Allow 24 bytes per recent row plus 24. */
   indexBudgetBytes?: number
-  /** Positive byte limit per regular cache block (default 64 KiB). */
   cacheBytes?: number
-  /** Recent row locations to keep within the index budget (default 0). */
   recentRows?: number
-  /** Limit materialization of a source record, including BOM and terminator. */
   maxRowBytes?: number
 }
 
@@ -38,7 +32,7 @@ export class RowTooLargeError extends RangeError {
 }
 
 const encoder = new TextEncoder()
-// BOM handling belongs to the file, not the individual row.
+// Strip only the file BOM. Later rows may start with a literal U+FEFF.
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
 export class TableCore {
@@ -81,8 +75,7 @@ export class TableCore {
     return row
   }
 
-  /** Iterate visible rows in [start, end). Replacements are allowed;
-   * structural edits invalidate an active iterator to prevent skipped rows. */
+  // Structural edits invalidate positions between pulls. Replacements are safe.
   async *rows({ start = 0, end, signal }: RowRange = {}): AsyncGenerator<Row, void> {
     this.check()
     if (!Number.isSafeInteger(start) || start < 0 ||
@@ -103,8 +96,7 @@ export class TableCore {
     }
   }
 
-  /** Always perform strict RFC 4180 and UTF-8 validation regardless of the open-time strict option.
-   * Return the original row count before edits. */
+  // Always strict, even on a loose table. Counts original rows.
   validate({ signal }: { signal?: AbortSignal } = {}): Promise<number> {
     return this.enqueue(() => this.locator.validate(signal))
   }
@@ -124,12 +116,11 @@ export class TableCore {
     return this.enqueue(async () => {
       signal?.throwIfAborted()
       if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid row')
-      // Both locating a span and reading its bytes can yield to edits.
+      // Edits can shift n during either await.
       for (;;) {
         const shift = this.edits.shiftAt(n)
         if (typeof shift !== 'number') return { id: shift.id, cells: [...shift.cells] }
-        // No original index can reach MAX_SAFE_INTEGER. Saturate only
-        // the seek, then subtract the EOF count before applying the shift.
+        // Saturate only the seek at MAX_SAFE_INTEGER. Subtract the EOF count before the shift.
         const target = Math.min(n - shift, Number.MAX_SAFE_INTEGER)
         const revision = this.revision
         let span, id, data
@@ -218,8 +209,7 @@ export class TableCore {
     async function* output() {
       let cursor = 0
       let empty = true
-      // Deleting leading rows may expose a literal U+FEFF at byte zero.
-      // Add a file BOM so a subsequent reader retains the cell byte sequence.
+      // Protect a literal U+FEFF exposed by deleting leading rows with a file BOM.
       async function* original(from: number, to: number) {
         if (empty && from && to - from >= 3 && await reader.hasBom(from))
           yield new Uint8Array([239,187,191])
@@ -270,8 +260,7 @@ export class TableCore {
       if (tail.length) {
         const eol = await ending(size)
         if (needsSeparator && !eol) {
-          // A trailing bare CR belongs to the original cell. Use CRLF
-          // to keep that byte separate from the new record separator.
+          // Use CRLF so a trailing data CR cannot merge with the new LF.
           const bareCR = cursor < size && (await reader.at(size-1))[0] === 13
           yield encoder.encode(bareCR ? '\r\n' : '\n')
         }

@@ -2,15 +2,15 @@
 
 [English](README.md)
 
-Node.js 22 以降とブラウザで、大きな UTF-8 CSV・TSV を行単位で読み書きできます。ESM、実行時依存なし。
+大きな UTF-8 の CSV や TSV で、あちこちの行を見ながら数行だけ直すときに lazy-csv を使っています。開くだけではデータを読みません。最初は指定した行まで順に読み、前の行に戻るときは索引を使います。全セルをメモリに残す必要はありません。
 
-プレビュー、行の移動、部分的な編集に向いています。開いた時点では CSV データを読みません。全セルを配列に保持せずに、前の行にも戻れます。一度だけ全行を処理するなら前方向のパーサー、小さなファイルの全セルを繰り返し参照するなら配列の方が簡単な場合があります。
+私なら、一度だけ順に読むときは前方向のパーサーを、小さなファイルの全セルを何度も使うときは配列を選びます。
 
-[デモ](https://clipass983.github.io/lazy-csv/) · MIT
+Node.js 22 以降・ブラウザ · ESM · 実行時依存なし · [デモ](https://clipass983.github.io/lazy-csv/) · MIT
 
-## はじめに
+## インストール
 
-`npm install lazy-csv` で導入します。通常は既定値で十分です。ブラウザでは下の例のように `lazy-csv/browser` を使います。
+`npm install lazy-csv`
 
 ### Node.js
 
@@ -31,7 +31,7 @@ await withCsv('large.csv', async table => {
 })
 ```
 
-挿入で Tokyo は位置 1 から 2 に移りますが、同じ ID で Tokyo を置換できます。削除には `deleteRow(id)` を使います。
+挿入すると Tokyo は位置 1 から 2 に移ります。置換にも削除（`deleteRow(id)`）にも同じ ID を使えます。
 
 `withCsv(path, fn, options?)` はコールバックの結果を返し、例外時もテーブルを閉じます。読み書きはコールバック内で await してください。手動管理には `openCsv` を使います。
 
@@ -39,9 +39,9 @@ Node 専用の `save(path)` は呼び出し時点の内容を新規ファイル�
 
 `openCsv` にディレクトリを指定すると `EISDIR` で失敗します。
 
-## ブラウザ用の入口
+## ブラウザ
 
-パッケージのサブパスに対応するバンドラー等で `lazy-csv/browser` を使います。同期関数 `openBlob` に File または Blob を渡し、出力先には `WritableStream<Uint8Array>` を指定します。
+`lazy-csv/browser` を解決できるバンドラーを使います。`openBlob` は File または Blob を受け取る同期関数です。出力先の `destination` は `WritableStream<Uint8Array>` です。
 
 ```js
 import { openBlob } from 'lazy-csv/browser'
@@ -59,9 +59,9 @@ export async function edit(file, destination) {
 
 `BlobSource` は要求された範囲だけを slice します。`new LazyTable(new BlobSource(file), options)` も使えます。出力は読み手の要求に応じて進みます。中断する場合は reader を cancel してください。
 
-## 行範囲の取得と元行サイズの上限
+## 見出しの後の最大 100 行を検索する
 
-両方の入口が型 `Options`、`Source`、`RowId`、`Row`、`RowRange`、`CsvErrorCode` とエラークラス `RowTooLargeError`、`CsvSyntaxError` を公開します。次の例ではヘッダーの後の最大 100 行を検索し、最初の一致で停止します。
+元の 1 行を 8 MiB までに制限し、最初の Tokyo で検索を止めます。Node とブラウザのどちらからも、例外クラス `RowTooLargeError`、`CsvSyntaxError` と型 `Options`、`Source`、`RowId`、`Row`、`RowRange`、`CsvErrorCode` を使えます。
 
 ```js
 import { openCsv, RowTooLargeError } from 'lazy-csv'
@@ -97,7 +97,7 @@ try {
 
 ## 区切り文字と入力検証
 
-両方の入口で `delimiter` と `strict` を指定できます。既定はカンマです。タブ区切りには `'\t'`、セミコロン区切りには `';'` を使います。タブ、または空白からチルダまでの印字可能な ASCII 文字のうち二重引用符を除く 1 文字を指定します。索引、取得、編集したセルの出力には同じ区切り文字を使います。ファイル名からの自動判定は行いません。
+Node でもブラウザでも既定はカンマです。拡張子からは判定しないので、TSV なら `delimiter` に `'\t'`、セミコロン区切りなら `';'` を指定します。タブか、空白からチルダまでの印字可能な ASCII 文字（`"` を除く）1 文字を、索引作成・読み込み・書き出しで共通に使います。
 
 ```js
 import { writeFile } from 'node:fs/promises'
@@ -123,7 +123,7 @@ try {
 - **出力**。厳密モードではストリームの消費に合わせて未検証の入力を調べます。先行チャンクの出力後にエラーになる場合があります。不正入力を保存前に検出するには先に `validate()` を呼び、入力を変更しないでください。ストリーム検査で索引は伸びません。
 - **エラー位置**。両方の入口で `CsvSyntaxError` と型 `CsvErrorCode` を公開します。最初に検出した問題の元の論理行番号 `rowIndex` と BOM を含む絶対バイト位置 `byteOffset` はともに 0 始まりです。コードは `BARE_QUOTE`、`AFTER_QUOTE`、`BARE_CR`、`INVALID_UTF8`、`UNCLOSED_QUOTE` です。位置は違反を検出したバイト（単独 CR はその CR）、EOF で文字や引用が途切れた場合はファイルサイズです。
 
-## リソースと制約
+## メモリと独自の入力元
 
 既定値は`indexBudgetBytes = 8388608`, `cacheBytes = 65536`, `recentRows = 0` です。
 
@@ -133,9 +133,9 @@ try {
 - 取得行、出力用の編集差分、スナップショット、一時バッファは別途メモリを使います。挿入・削除による位置の変化は AVL 木で管理します。挿入行・追記行の置換は ID から直接検索します。各グループ内の追加行は最大 256 行ずつに分割し、途中の挿入・削除では対象ブロック内の行を移動し、後続ブロックの開始位置を更新します。巨大な単一行は実行環境の配列・文字列上限に達し得ます。永続索引と入力の同時変更には非対応です。
 - 独自入力には `new LazyTable(source, options)` を使います。Source は不変である必要があります。読込時に `size` の変化を検出するとエラーになります。Source は安全な整数の `size`、最大 length バイトの Uint8Array を返す非同期 `read(offset, length)`、任意の非同期 `close()` を持ちます。短い読込は再試行し、末尾より前での 0 バイト応答はエラーになります。並行利用時は独立した位置指定読込に対応する必要があります。
 
-## 初回と再取得の性能
+## 行の移動にかかる時間
 
-遠い行を初めて取得すると、必要なのが 1 行でも先頭から走査します。以降は閉じるまでメモリ上の索引を再利用します。
+ファイルを開いて最終行を取得するまでをまとめて測りました。最初の 1 行を得るには全体を走査します。以降は閉じるまで索引を再利用します。
 
 可変長 ASCII の 256 MiB ファイルで、開いてから最終行を取得するまで **620 ms**、その後のランダム取得は 1 回 **39 µs**、検査を含むプロセスの最大 RSS は **123 MiB** でした。Linux、Node.js 24.22.1、共有 CPU、OS キャッシュが温まっていた可能性のある環境で、独立した 3 プロセスの中央値です。ランダム取得は各回 256 件の中央値を取り、その中央値を示しています。機器や行の構成で結果は変わります。ASCII の 1 行だけで 16 MiB あると、再取得でも 33,221 µs かかりました。
 

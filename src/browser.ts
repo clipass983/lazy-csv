@@ -3,7 +3,6 @@ import type { Source } from './source.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
-/** File extends Blob. Only the requested slices are materialized. */
 export class BlobSource implements Source {
   constructor(private readonly blob: Blob) {}
   get size() { return this.blob.size }

@@ -393,7 +393,6 @@ for (const [kind, token, code] of [
       const pending = t.getRow(4,active)
       await gate.promise
       const queued = t.getRow(3,waiting)
-      // Validate past the interrupted span, then seek backwards through it.
       const order = Array.from({length:6+shift},(_,i)=>i)
       for (let i=order.length-1;i>0;i--) {
         const j = pick(i+1)

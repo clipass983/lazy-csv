@@ -1,12 +1,11 @@
-/** Immutable random-access source. A short read is allowed. */
+// Source bytes must stay immutable. Short reads are valid.
 export interface Source {
   size: number
   read(offset: number, length: number): Promise<Uint8Array>
   close?(): Promise<void>
 }
 
-// The intrinsic checks the actual typed array kind, even across frames.
-// instanceof rejects foreign views and toString alone allows spoofed tags.
+// The intrinsic accepts foreign views and rejects spoofed toStringTag values.
 const arrayKind = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag
 )!.get!
@@ -26,8 +25,7 @@ export class Reader {
   private bulkBuf?: Uint8Array
 
   constructor(private readonly source: Source, readonly block: number, readonly size: number) {
-    // At most 16 regular slots retain <= max(block, 1 MiB) total payload.
-    // Only 4 KiB <= block < 1 MiB also retains a separate 1 MiB bulk block.
+    // Regular slots share max(block, 1 MiB). Only 4 KiB ≤ block < 1 MiB adds a bulk block.
     const slots = block < 4096 ? 1 : Math.max(1, Math.min(16, Math.floor(1048576 / block)))
     this.bases = new Float64Array(slots)
     this.ends = new Float64Array(slots)
@@ -98,7 +96,7 @@ export class Reader {
         bufs[slot] = data
       }
     }
-    // Clip the fast window for overlapping, differently aligned blocks.
+    // Clip overlapping slots so a fast hit cannot hide a longer block.
     let limit = ends[slot]
     for (let i = 0; i < ends.length; i++) {
       if (ends[i] > ends[slot]) limit = Math.min(limit, bases[i])

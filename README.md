@@ -2,19 +2,19 @@
 
 [日本語](README.ja.md)
 
-Read and edit large UTF-8 CSV or TSV files by row in Node.js 22+ and browsers. ESM, no runtime dependencies.
+I use lazy-csv to jump around a large UTF-8 CSV or TSV and fix a few rows. Opening reads no data. The first jump scans up to the row you ask for. You can jump back using the index without keeping every cell in memory.
 
-Use it for previews, repeated jumps and occasional edits. Opening reads no CSV data. You can revisit rows without keeping an array of all decoded cells. A forward-only parser may be simpler for a single pass, or an array for frequent access to every cell in a small file.
+For one pass I’d use a forward-only parser. For a small file where I need every cell repeatedly, I’d use an array.
 
-[Live demo](https://clipass983.github.io/lazy-csv/) · MIT
+Node.js 22+ and browsers · ESM · No runtime dependencies · [Live demo](https://clipass983.github.io/lazy-csv/) · MIT
 
-## Quick start
+## Install
 
-Run `npm install lazy-csv`. The defaults work for typical files. For browsers, use `lazy-csv/browser` as shown below.
+`npm install lazy-csv`
 
 ### Node.js
 
-Run the examples in order as separate ES modules in a fresh directory. Use new filenames if the files already exist.
+Run each example as a separate ES module, in order, in an empty directory. If a filename is taken, pick a new one.
 
 ```js
 import { writeFile } from 'node:fs/promises'
@@ -31,17 +31,17 @@ await withCsv('large.csv', async table => {
 })
 ```
 
-The insert moves Tokyo from position 1 to 2. Its ID still targets Tokyo. Use `deleteRow(id)` to remove it.
+After the insert, Tokyo moves from row 1 to row 2. Its ID still points to Tokyo, even for `deleteRow(id)`.
 
-`withCsv(path, fn, options?)` returns the callback result and closes the table even on error. Await all I/O inside the callback. Use `openCsv` for manual lifetime control.
+`withCsv(path, fn, options?)` returns what `fn` returns and closes the table even if `fn` throws. Await all I/O inside `fn`. With `openCsv`, you close the table yourself.
 
-Node-only `save(path)` saves a snapshot taken at call time and leaves the table open. Await all saves before calling `close()`. Closing early can interrupt a save already in progress. It never overwrites an existing path, including the input. It writes a temporary file in the destination directory and publishes it only when complete, requiring hard-link support. A crash or cleanup failure can leave a temporary directory. Cleanup errors reject the promise even if publication succeeded.
+Node’s `save(path)` snapshots the table when called and leaves it open. Await every save before `close()` or you can interrupt a write. It writes a temporary file in the destination directory, then creates a hard link at the requested path. This requires hard links and never overwrites a file, including the input. A crash or failed cleanup can leave a temporary directory. Cleanup errors reject the save even if the new file is already in place.
 
 `openCsv` rejects directory paths with `EISDIR`.
 
-## Browser entry point
+## Browser
 
-Use `lazy-csv/browser` with a tool that resolves package subpaths. The synchronous `openBlob` accepts a File or Blob. Pass a `WritableStream<Uint8Array>` as the destination.
+Your bundler must resolve `lazy-csv/browser`. `openBlob` takes a File or Blob and returns immediately. Here `destination` is a `WritableStream<Uint8Array>`.
 
 ```js
 import { openBlob } from 'lazy-csv/browser'
@@ -59,9 +59,9 @@ export async function edit(file, destination) {
 
 `BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`. Output is pulled on demand. Cancel the reader if stopping early.
 
-## Read a range and cap source row size
+## Search up to 100 rows after the header
 
-Both entry points export the types `Options`, `Source`, `RowId`, `Row`, `RowRange`, `CsvErrorCode` and the error classes `RowTooLargeError` and `CsvSyntaxError`. This example searches up to 100 rows after the header and stops at the first match.
+I stop at the first Tokyo row and cap each source row at 8 MiB. Both entry points export `RowTooLargeError`, `CsvSyntaxError` and the types `Options`, `Source`, `RowId`, `Row`, `RowRange` and `CsvErrorCode`.
 
 ```js
 import { openCsv, RowTooLargeError } from 'lazy-csv'
@@ -95,9 +95,9 @@ try {
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
 - `stream()` captures a snapshot at call time and returns a Node Readable or a browser `ReadableStream<Uint8Array>`. Unedited ranges retain their bytes. Saving requires writing the whole result to a separate destination. Keep the input immutable. Row reads are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering. Finish or cancel streams before calling `await table.close()`. Closing drains accepted row requests and active input reads, and rejects new row requests, edits and streams.
 
-## Delimiters and input validation
+## Delimiters and validation
 
-Both entry points accept `delimiter` and `strict`. The default delimiter is a comma. Use `'\t'` for tab-separated data or `';'` for a semicolon. A delimiter must be one tab or one printable ASCII character (space through tilde) other than a double quote. The same delimiter applies to indexing, reading and writing edited cells. No delimiter is inferred from the file name.
+Both entry points default to comma. Set `delimiter` explicitly for TSV (`'\t'`) or semicolon-separated files (`';'`). The filename has no effect. Indexing, reading and writing use the same delimiter, either a tab or one printable ASCII character (space through tilde) except `"`.
 
 ```js
 import { writeFile } from 'node:fs/promises'
@@ -123,7 +123,7 @@ try {
 - **Output**. Strict streams check the remaining unverified input as it is consumed. An error can arrive after earlier chunks have been delivered. If malformed input must be caught before writing, call `validate()` first and keep the input immutable. Stream checks do not advance the index.
 - **Diagnostics**. Both entry points export `CsvSyntaxError` and the type `CsvErrorCode`. The first detected issue reports a zero-based original logical `rowIndex` and absolute `byteOffset` including any BOM. Codes are `BARE_QUOTE`, `AFTER_QUOTE`, `BARE_CR`, `INVALID_UTF8` and `UNCLOSED_QUOTE`. The offset identifies the offending byte (the CR for a lone CR), or the file size for an incomplete sequence or missing closing quote at EOF.
 
-## Resources and limits
+## Memory and custom sources
 
 Defaults are `indexBudgetBytes = 8388608`, `cacheBytes = 65536`, `recentRows = 0`.
 
@@ -133,9 +133,9 @@ Use nonnegative safe integers for sizes and counts. Keep `cacheBytes` positive. 
 - Individual rows, edit history retained for output, snapshots and temporary buffers need additional memory. An AVL tree tracks structural edits. Replacement looks up inserted and appended rows directly by ID. Each group stores added rows in blocks of up to 256. Interior insertions and deletions move rows locally and update subsequent block offsets. A single huge row can exceed array or string limits. No persistent index or concurrent input changes.
 - For custom input use `new LazyTable(source, options)`. Source must remain immutable. Reads reject detected changes to `size`. Source supplies a safe integer `size`, async `read(offset, length)` returning up to length bytes as Uint8Array, and optional async `close()`. Short reads are retried. Zero bytes before EOF raise an error. Concurrent use requires independent positional reads.
 
-## First lookup and repeat access
+## What a jump costs
 
-The first distant lookup scans from the start, even for one row. Later lookups reuse the in-memory index until close.
+I timed opening the file and jumping to the last row together. That first lookup scans the whole file. Later reads reuse the index until close.
 
 On a 256 MiB variable-length ASCII file, opening and fetching the last row took **620 ms**. Subsequent random reads took **39 µs** per lookup. Peak process RSS was **123 MiB**, including checks. These are medians across three fresh Node.js 24.22.1 processes on Linux, with 256 random reads per run (median of run medians), shared CPU and likely warm OS cache. Results depend on hardware and row shape. A single 16 MiB ASCII row took 33,221 µs even on repeated reads.
 

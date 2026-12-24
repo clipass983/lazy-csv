@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Smaller JavaScript builds. Type declarations keep the same signatures but omit JSDoc.
+
 ## 0.4.0
 - Cache up to 16 recently used input blocks for repeated and nearby lookups.
 - Scan in 1 MiB blocks by default during validation.

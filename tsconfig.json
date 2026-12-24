@@ -4,6 +4,7 @@
     "module": "NodeNext",
     "strict": true,
     "declaration": true,
+    "removeComments": true,
     "outDir": "dist",
     "types": [
       "node"
