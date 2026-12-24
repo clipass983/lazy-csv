@@ -1,6 +1,6 @@
 {
   "name": "lazy-csv",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "Partially read and edit huge CSV/TSV files with small memory: byte-range reads, a resumable index, diff edits, and streaming output for Node.js and browsers.",
   "keywords": [
     "csv",
@@ -32,7 +32,8 @@
   ],
   "scripts": {
     "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\" && tsc --emitDeclarationOnly && tsc --removeComments --declaration false",
-    "test": "npm run build && node --test test.mjs fuzz.test.mjs browser.test.mjs range.test.mjs dialect.test.mjs",
+    "check:types": "tsc --noEmit --strict --target ES2022 --module NodeNext types.test.ts",
+    "test": "npm run build && npm run check:types && node --test test.mjs fuzz.test.mjs browser.test.mjs range.test.mjs dialect.test.mjs",
     "bench": "npm run build && node bench.mjs",
     "example": "npm run build && node example.mjs",
     "prepare": "npm run build",

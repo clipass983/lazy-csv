@@ -15,8 +15,9 @@ function table(s, block=3, stride=4, hot=0) {
 const csv='\uFEFF"京😀","x""y\r\nz",\r\n\nA,"B,C"\n"終"'
 test('restart across all byte boundaries and short reads',async()=>{
   const expected=[['京😀','x"y\r\nz',''],[''],['A','B,C'],['終']]
-  for(let block=1;block<=12;block++) for(let stride=1;stride<=16;stride++) {
-    const t=table(csv,block,stride)
+  // This fixture fits within the minimum 64-byte index stride.
+  for(let block=1;block<=12;block++) {
+    const t=table(csv,block)
     await assert.rejects(t.getRow(4),RangeError)
     for(const n of [3,0,1,2]) assert.deepEqual((await t.getRow(n)).cells,expected[n])
     assert.equal(await text(t.stream()),csv)

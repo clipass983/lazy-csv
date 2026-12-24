@@ -5,6 +5,13 @@ import { TableCore, collectRows, type Options } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
+/** Node.js `Readable` whose chunks are `Uint8Array`, as returned by `stream()`. */
+export interface ByteReadable extends Readable {
+  [Symbol.asyncIterator](): NodeJS.AsyncIterator<Uint8Array>
+  iterator(options?: Parameters<Readable['iterator']>[0]): NodeJS.AsyncIterator<Uint8Array>
+  read(size?: number): Uint8Array | null
+}
+
 /** Node.js file options: the shared `Options` plus file-change detection. */
 export type FileOptions = Options & {
   /**
@@ -63,10 +70,10 @@ export class LazyTable extends TableCore {
   }
 
   /**
-   * Stream the edited result as bytes. Captures a snapshot at call time;
+   * Stream the edited result as Uint8Array chunks. Captures a snapshot at call time;
    * unedited ranges keep their original bytes.
    */
-  stream(): Readable {
+  stream(): ByteReadable {
     return Readable.from(this.chunks(), { objectMode: false })
   }
 }

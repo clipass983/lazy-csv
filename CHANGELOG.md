@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0
+
+- **Breaking (TypeScript)** Hand-built IDs, object spreads and IDs widened to plain row shapes no longer satisfy `RowId`. Keep the issued object typed as `RowId`.
+- **Breaking (TypeScript)** Node stream iteration now yields `Uint8Array`, and `read()` returns `Uint8Array | null`. Code assuming strings, Buffer-specific methods or an unconditional read result may fail to compile.
+
 ## 0.4.3
 - Document that the delimiter is never detected: TSV needs `{ delimiter: '\t' }`, or lines can read as one cell and validation can still pass. The demo now says its extension-based choice is demo behavior only.
 - Add JSDoc to the public API so editor hovers explain row numbering, missing-row failures, `validate()` scope and `save()` defaults. Type declarations carry the comments; JavaScript output stays comment-free.

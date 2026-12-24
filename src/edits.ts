@@ -1,10 +1,15 @@
 import type { Span } from './csv.js'
 
+// A private member also keeps object spreads from copying the brand.
+declare class IssuedRow {
+  private readonly issued: void
+}
+
 /**
  * Stable identity of one row, issued by `getRow`, `rows` or an insert.
  * Pass the same object back to the same table; do not clone it.
  */
-export type RowId = Readonly<Span> | Readonly<{ added: number }>
+export type RowId = IssuedRow & (Readonly<Span> | Readonly<{ added: number }>)
 type Added = { id: RowId; cells: string[]; group: Group | undefined; block: Block }
 type Group = { span: Span; before: AddedRows; replacement?: string[] | null }
 // IDs point to blocks so splices only shift later block offsets.
@@ -138,8 +143,9 @@ export class Edits {
   private shifts?: Shift
 
   issue(span: Span): RowId {
-    this.issued.add(Object.freeze(span))
-    return span
+    const id = Object.freeze(span) as RowId
+    this.issued.add(id)
+    return id
   }
 
   // Keep n visible. Undoing deletions mid-search can exceed Number.MAX_SAFE_INTEGER.
@@ -169,7 +175,7 @@ export class Edits {
     return this.groups.get(span.start)?.replacement
   }
 
-  private original(id: Readonly<Span>) {
+  private original(id: IssuedRow & Readonly<Span>) {
     if (!this.issued.has(id)) throw Error('Unknown row')
     let g = this.groups.get(id.start)
     if (!g) {
@@ -191,7 +197,7 @@ export class Edits {
     const group = anchor && !('added' in anchor) ? this.original(anchor) : target?.group
     if (group?.before === emptyRows) group.before = new AddedRows()
     const list = group?.before ?? this.tail
-    const id = Object.freeze({ added: ++this.serial })
+    const id = Object.freeze({ added: ++this.serial }) as RowId
     this.added.set(id, list.insert(id, cells, group, target))
     if (group) this.shifts = adjust(this.shifts, group)
     return id

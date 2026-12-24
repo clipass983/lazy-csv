@@ -370,7 +370,6 @@ $("editor").onsubmit = e => {
     cells[0] = value;
     table.replaceRow(row.id, cells);
     current = { ...row, cells, displayed: value };
-    $("cell").value = value;
     status = "edited";
   });
 };

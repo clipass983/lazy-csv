@@ -81,7 +81,7 @@ export async function edit(file, destination) {
 
 ## 見出しの後の最大 100 行を検索する
 
-元の 1 行を 8 MiB までに制限し、最初の Tokyo で検索を止めます。Node とブラウザのどちらからも、例外クラス `RowTooLargeError`、`CsvSyntaxError` と型 `Options`、`Source`、`RowId`、`Row`、`RowRange`、`CsvErrorCode` を使えます。
+元の 1 行を 8 MiB までに制限し、最初の Tokyo で検索を止めます。Node とブラウザのどちらからも、例外クラス `RowTooLargeError`、`CsvSyntaxError` と型 `Options`、`Source`、`RowId`、`Row`、`RowRange`、`CsvErrorCode` を使えます。Node 用入口では型 `ByteReadable` も使えます。
 
 ```js
 import { openCsv, RowTooLargeError } from 'lazy-csv'
@@ -109,11 +109,11 @@ try {
 ## 行と出力
 
 - 中断後は新しいシグナルを渡すか、省略して再試行します。走査済みブロックで確定した行境界は残ります。未完の長い行は再走査が必要な場合があります。
-- `getRow(n)` はヘッダーを含む編集後の 0 始まりの位置を使います。範囲外は RangeError。ID は同じテーブルで発行されたオブジェクトをそのまま渡します。元行は `id.start`、追加行は `id.added` で比較できます。ID の複製はできません。
+- `getRow(n)` はヘッダーを含む編集後の 0 始まりの位置を使います。範囲外は RangeError。ID は同じテーブルで発行されたオブジェクトをそのまま渡します。ブランド付きの `RowId` 型を保ち、`"added" in id` で判別すると、元行は `id.start`、追加行は `id.added` で比較できます。ID の複製はできません。
 - `getRow(n, { signal })` には任意で AbortSignal を渡せます。処理開始時、読み込みの合間、再試行前、行を返す前に中断を確認し、`signal.reason` で Promise を拒否します。順番待ちの短縮や、進行中の読み込み・同期解析の中断はできません。
 - ID による編集は同期的で、セルは 1 個以上の文字列です。挿入操作は再編集・削除できる ID を返します。`insertBefore` は挿入先グループの改行を引き継ぎ、なければ LF を使います。置換は元の終端改行を保ちます。
 - `appendRow` は空ファイルにも使え、読み込みを行いません。追加行を行番号で取得するときは元ファイルの末尾の確定が必要です。追記は元の終端 LF または CRLF を継承します。終端改行なしなら LF で区切り、最終行は改行なしです。末尾がデータの CR なら、その CR を保つため区切りを CRLF にします。
-- `stream()` は呼び出し時点の編集を反映し、Node では Readable、ブラウザ用入口では `ReadableStream<Uint8Array>` を返します。未編集範囲は元のバイトを保ちます。保存には全量書き出しが必要です。入力は変更しないでください。行取得は直列化されます。探索中の編集で指定位置の行が変わると、`getRow` はその位置を再確認します。取得完了後に編集し、全ストリームの終了またはキャンセル後に `await table.close()` を呼びます。close は受付済みの行取得と進行中の入力読込を待ち、新しい取得・編集・ストリーム作成を拒否します。
+- `stream()` は呼び出し時点の編集を反映し、Node では非同期反復で `Uint8Array` を返す `Readable`、ブラウザ用入口では `ReadableStream<Uint8Array>` を返します。未編集範囲は元のバイトを保ちます。保存には全量書き出しが必要です。入力は変更しないでください。行取得は直列化されます。探索中の編集で指定位置の行が変わると、`getRow` はその位置を再確認します。取得完了後に編集し、全ストリームの終了またはキャンセル後に `await table.close()` を呼びます。close は受付済みの行取得と進行中の入力読込を待ち、新しい取得・編集・ストリーム作成を拒否します。
 
 ## 保存とファイルオプション
 

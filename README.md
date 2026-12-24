@@ -81,7 +81,7 @@ export async function edit(file, destination) {
 
 ## Search up to 100 rows after the header
 
-The search stops at the first Tokyo row and caps each source row at 8 MiB. Both entry points export `RowTooLargeError`, `CsvSyntaxError` and the types `Options`, `Source`, `RowId`, `Row`, `RowRange` and `CsvErrorCode`.
+The search stops at the first Tokyo row and caps each source row at 8 MiB. Both entry points export `RowTooLargeError`, `CsvSyntaxError` and the types `Options`, `Source`, `RowId`, `Row`, `RowRange` and `CsvErrorCode`. The Node.js entry also exports the `ByteReadable` type.
 
 ```js
 import { openCsv, RowTooLargeError } from 'lazy-csv'
@@ -109,11 +109,11 @@ try {
 ## Rows and output
 
 - After cancellation, retry with a fresh signal or omit it. Completed scan blocks retain confirmed row boundaries. An unfinished long record may need another scan.
-- `getRow(n)` uses zero-based positions after edits, including the header. Out-of-range requests reject with RangeError. Pass the issued ID object back to the same table. Compare original rows by `id.start` and inserted rows by `id.added`. Do not clone IDs.
+- `getRow(n)` uses zero-based positions after edits, including the header. Out-of-range requests reject with RangeError. Pass the issued ID object back to the same table. Keep its branded `RowId` type. Narrow with `"added" in id` and compare original rows by `id.start` and inserted rows by `id.added`. Do not clone IDs.
 - Pass an optional AbortSignal with `getRow(n, { signal })`. Cancellation rejects with `signal.reason` when checked at dequeue, between reads, before retry or before returning a row. It cannot skip the queue or interrupt a pending read or synchronous parsing.
 - ID-based edits are synchronous. Cell arrays must contain one or more strings. Insertions return editable, deletable IDs. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
-- `stream()` captures a snapshot at call time and returns a Node Readable or a browser `ReadableStream<Uint8Array>`. Unedited ranges retain their bytes. Saving requires writing the whole result. Keep the input immutable. Row reads are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering. Finish or cancel streams before calling `await table.close()`. Closing drains accepted row requests and active input reads, and rejects new row requests, edits and streams.
+- `stream()` captures a snapshot at call time and returns a Node `Readable` yielding `Uint8Array` chunks during async iteration or a browser `ReadableStream<Uint8Array>`. Unedited ranges retain their bytes. Saving requires writing the whole result. Keep the input immutable. Row reads are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering. Finish or cancel streams before calling `await table.close()`. Closing drains accepted row requests and active input reads, and rejects new row requests, edits and streams.
 
 ## Saving and file options
 
