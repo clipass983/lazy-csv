@@ -2,9 +2,9 @@
 
 [日本語](README.ja.md)
 
-I use lazy-csv to jump around a large UTF-8 CSV or TSV and fix a few rows. Opening reads no data. The first jump scans up to the row you ask for. You can jump back using the index without keeping every cell in memory.
+lazy-csv reads and edits rows in a large UTF-8 CSV or TSV without loading the whole file into memory. Opening a file reads no data. The first access scans up to the requested row and builds a sparse index; later accesses use the index to jump directly, including backwards. Rows can be replaced, inserted, or deleted, and the result written out as a stream or a new file.
 
-For one pass I’d use a forward-only parser. For a small file where I need every cell repeatedly, I’d use an array.
+For a single sequential pass, a forward-only parser is simpler. For a small file whose cells are used repeatedly, loading everything into an array is faster.
 
 Node.js 22+ and browsers · ESM · No runtime dependencies · [Live demo](https://clipass983.github.io/lazy-csv/) · MIT
 
