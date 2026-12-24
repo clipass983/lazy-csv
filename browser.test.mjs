@@ -263,3 +263,20 @@ test('demo opens BOM-only input as empty and disables navigation', async () => {
   assert.equal(controls.out.textContent, 'The file is empty.')
   assert.equal(controls.go.disabled, true)
 })
+
+import { readRow, readRows } from 'lazy-csv/browser'
+
+test('Blob one-shot reads and edits by current position', async () => {
+  const blob = new Blob(['a;b\nc;d\n'])
+  const options = {delimiter:';'}
+  assert.deepEqual(await readRow(blob, 0, options), ['a','b'])
+  assert.deepEqual(await readRows(blob, [1,0], options), [['c','d'],['a','b']])
+  await assert.rejects(readRow(blob, 2), RangeError)
+  await assert.rejects(readRows(blob, [1,2]), RangeError)
+  const csv = openBlob(blob, options)
+  await csv.insertBeforeAt(0, ['first'])
+  await csv.replaceRowAt(1, ['second'])
+  await csv.deleteRowAt(2)
+  assert.deepEqual(await bytes(csv.stream()), encode('first\nsecond\n'))
+  await csv.close()
+})

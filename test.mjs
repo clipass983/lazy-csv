@@ -196,9 +196,12 @@ test('package metadata, license and translated examples agree',async()=>{
   assert.match(await read('LICENSE'),/Copyright \(c\) 2026 clipasu/)
   assert.equal(pkg.scripts.prepare,'npm run build')
   const examples=await Promise.all(['README.md','README.ja.md'].map(async name=>
-    (await read(name)).split('```js')[1].split('```')[0]))
-  assert.equal(examples[0],examples[1])
-  assert.match(examples[0],/appendRow/)
+    (await read(name)).split("```js").slice(1,3).map(block => block.split("```")[0])))
+  assert.deepEqual(examples[0],examples[1])
+  assert.match(examples[0][0],/await readRow\(/)
+  assert.match(examples[0][0],/await readRows\(/)
+  assert.match(examples[0][1],/await table.replaceRowAt/)
+  assert.match(examples[0][1],/appendRow/)
 })
 
 test('inserted IDs survive sibling shifts and deletion of the original anchor', async () => {
@@ -665,4 +668,72 @@ test('checkFileChanges detects growth and same-size mtime changes on disk reads'
       await assert.rejects(csv.getRow(0), /Source file changed/)
     }, { checkFileChanges: true })
   }
+})
+
+import { readRow, readRows } from 'lazy-csv'
+
+test('one-shot reads use file options and preserve order and duplicates', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'in')
+  await assert.rejects(readRow(path, 0), {code:'ENOENT'})
+  await writeFile(path, 'a;b\nc;d')
+  const options = { delimiter: ';', checkFileChanges: true }
+  assert.deepEqual(await readRow(path, 1, options), ['c','d'])
+  assert.deepEqual(await readRows(path, [1,0,1], options), [['c','d'],['a','b'],['c','d']])
+  assert.deepEqual(await readRows(path, []), [])
+  await assert.rejects(readRow(path, 2), RangeError)
+  await assert.rejects(readRows(path, [0,-1]), RangeError)
+})
+
+test('positional edits follow shifts and reject missing targets without changes', async () => {
+  const csv = table('a\nb\nc\n')
+  const id = await csv.insertBeforeAt(1, ['x'])
+  await csv.replaceRowAt(2, ['B'])
+  await csv.deleteRowAt(3)
+  csv.replaceRow(id, ['X'])
+  await assert.rejects(csv.deleteRowAt(3), RangeError)
+  await assert.rejects(csv.replaceRowAt(-1, ['z']), RangeError)
+  await assert.rejects(csv.insertBeforeAt(3, ['z']), RangeError)
+  await assert.rejects(csv.replaceRowAt(0, []), TypeError)
+  assert.equal(await text(csv.stream()), 'a\nX\nB\n')
+  await csv.close()
+  await assert.rejects(csv.deleteRowAt(0), /Closed/)
+})
+
+test('overwrite replaces the path while pending and later reads use the open file', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'in')
+  await writeFile(path, 'a\nb\nc\n')
+  const csv = await openCsv(path, {cacheBytes:1, checkFileChanges:true})
+  t.after(() => csv.close())
+  const before = csv.stream()
+  await csv.insertBeforeAt(0, ['longer'])
+  await assert.rejects(csv.save(path, {overwrite:false}), {code:'EEXIST'})
+  const reading = csv.getRow(3)
+  await csv.save(path, {overwrite:true})
+  assert.deepEqual((await reading).cells, ['c'])
+  assert.equal(await text(before), 'a\nb\nc\n')
+  assert.deepEqual((await csv.getRow(2)).cells, ['b'])
+  csv.appendRow(['d'])
+  const saving = csv.save(path, {overwrite:true})
+  await csv.close()
+  await saving
+  assert.equal(await readFile(path, 'utf8'), 'longer\na\nb\nc\nd\n')
+})
+
+test('failed overwrite preserves the original and cleans up temporary files', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'in')
+  const original = 'a\n"unfinished'
+  await writeFile(path, original)
+  await withCsv(path, async csv => {
+    await csv.replaceRowAt(0, ['changed'])
+    await assert.rejects(csv.save(path, {overwrite:true}), CsvSyntaxError)
+  }, {strict:true, cacheBytes:1})
+  await withCsv(path, csv => assert.rejects(csv.save(dir, {overwrite:true})))
+  assert.equal(await readFile(path, 'utf8'), original)
+  assert.deepEqual(await readdir(dir), ['in'])
 })

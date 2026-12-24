@@ -1,4 +1,4 @@
-import { TableCore, type Options } from './core.js'
+import { TableCore, collectRows, type Options } from './core.js'
 import type { Source } from './source.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
@@ -30,4 +30,17 @@ export class LazyTable extends TableCore {
 
 export function openBlob(blob: Blob, options?: Options): LazyTable {
   return new LazyTable(new BlobSource(blob), options)
+}
+
+export async function readRows(blob: Blob, positions: readonly number[], options?: Options) {
+  const table = openBlob(blob, options)
+  try {
+    return await collectRows(table, positions)
+  } finally {
+    await table.close()
+  }
+}
+
+export async function readRow(blob: Blob, n: number, options?: Options) {
+  return (await readRows(blob, [n], options))[0]
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- Read cells with `readRow` or `readRows` from a Node path or browser Blob.
+- Edit current positions with `replaceRowAt`, `insertBeforeAt` and `deleteRowAt` on both entries.
+- Node `save(path, { overwrite: true })` atomically replaces a destination, including the input. The default still refuses existing paths.
+
 ## 0.4.1
 - Node `close()` waits for accepted saves. Cleanup failures warn without changing the save result.
 - Node tables support `await using` through `Symbol.asyncDispose`.

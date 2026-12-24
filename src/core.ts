@@ -171,6 +171,18 @@ export class TableCore {
     return values
   }
 
+  async replaceRowAt(n: number, cells: readonly string[]) {
+    this.replaceRow((await this.getRow(n)).id, cells)
+  }
+
+  async deleteRowAt(n: number) {
+    this.deleteRow((await this.getRow(n)).id)
+  }
+
+  async insertBeforeAt(n: number, cells: readonly string[]) {
+    return this.insertBefore((await this.getRow(n)).id, cells)
+  }
+
   replaceRow(id: RowId, cells: readonly string[]) {
     this.edits.change(id, this.copy(cells))
   }
@@ -294,3 +306,9 @@ export class TableCore {
   }
 }
 
+
+export async function collectRows(table: TableCore, positions: readonly number[]) {
+  const rows: string[][] = []
+  for (const n of positions) rows.push((await table.getRow(n)).cells)
+  return rows
+}

@@ -1,7 +1,7 @@
 import { dirname, isAbsolute, sep } from 'node:path'
-import { link, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
+import { link, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
-import { TableCore, type Options } from './core.js'
+import { TableCore, collectRows, type Options } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
@@ -12,19 +12,19 @@ export class LazyTable extends TableCore {
     return this.close()
   }
 
-  async save(path: string): Promise<void> {
+  async save(path: string, { overwrite = false }: { overwrite?: boolean } = {}): Promise<void> {
     const data = this.chunks()
     if (path.endsWith('/') || path.endsWith(sep)) throw Object.assign(new Error('Expected a file path, got a directory path'), { code: 'EISDIR', path })
     if (!isAbsolute(path)) path = process.cwd() + sep + path
-    return this.trackOutput(this.write(path, data))
+    return this.trackOutput(this.write(path, data, overwrite === true))
   }
 
-  private async write(path: string, data: AsyncIterable<Uint8Array>) {
+  private async write(path: string, data: AsyncIterable<Uint8Array>, overwrite: boolean) {
     const dir = await mkdtemp(dirname(path) + sep + '.lazy-csv-')
     const temp = dir + sep + 'output'
     try {
-      await writeFile(temp, data, { flag: 'wx' })
-      await link(temp, path)
+      await writeFile(temp, data, { flag: 'wx', mode: overwrite ? 0o600 : undefined })
+      await (overwrite ? rename : link)(temp, path)
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(error => process.emitWarning(error))
     }
@@ -67,4 +67,12 @@ export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Pr
   } finally {
     await table.close()
   }
+}
+
+export function readRows(path: string, positions: readonly number[], options?: FileOptions) {
+  return withCsv(path, table => collectRows(table, positions), options)
+}
+
+export async function readRow(path: string, n: number, options?: FileOptions) {
+  return (await readRows(path, [n], options))[0]
 }

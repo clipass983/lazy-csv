@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-lazy-csv reads and edits rows in a large UTF-8 CSV or TSV without loading the whole file into memory. Opening a file reads no data. The first access scans up to the requested row and builds a sparse index; later accesses use the index to jump directly, including backwards. Rows can be replaced, inserted, or deleted, and the result written out as a stream or a new file.
+lazy-csv reads and edits rows in a large UTF-8 CSV or TSV without loading the whole file into memory. Opening a file reads no data. The first access scans up to the requested row and builds a sparse index; later accesses use the index to jump directly, including backwards. Rows can be replaced, inserted, or deleted, and the result streamed or saved to disk.
 
 For a single sequential pass, a forward-only parser is simpler. For a small file whose cells are used repeatedly, loading everything into an array is faster.
 
@@ -14,28 +14,37 @@ Node.js 22+ and browsers · ESM · No runtime dependencies · [Live demo](https:
 
 ### Node.js
 
-Run each example as a separate ES module, in order, in an empty directory. If a filename is taken, pick a new one.
+These examples assume `large.csv` starts with the header `city,value` followed by `Tokyo,1`. Row numbers start at 0 and include the header.
 
 ```js
-import { writeFile } from 'node:fs/promises'
+import { readRow, readRows } from 'lazy-csv'
+
+const city = await readRow('large.csv', 1)       // ['Tokyo', '1']
+const rows = await readRows('large.csv', [0, 1])
+```
+
+Use `readRow` for one row and `readRows` for a few. Both accept `FileOptions` as a third argument and close the table even on error. `readRows` shares one index and returns rows in request order, including duplicates. A missing row rejects the whole call with RangeError.
+
+Use `withCsv` for edits or repeated lookups.
+
+```js
 import { withCsv } from 'lazy-csv'
 
-await writeFile('large.csv', 'city,value\nTokyo,1\n', { flag: 'wx' })
 await withCsv('large.csv', async table => {
-  const { id, cells } = await table.getRow(1)
-  console.log(cells)
-  table.insertBefore(id, ['Osaka', '3'])
-  table.replaceRow(id, ['Tokyo', '2'])
+  await table.replaceRowAt(1, ['Tokyo', '2'])
+  await table.insertBeforeAt(1, ['Osaka', '3'])
   table.appendRow(['Kyoto', '7'])
   await table.save('edited.csv')
 })
 ```
 
-After the insert, Tokyo moves from row 1 to row 2. Its ID still points to Tokyo, even for `deleteRow(id)`.
+Await each `replaceRowAt(n, cells)`, `insertBeforeAt(n, cells)` or `deleteRowAt(n)` in order. Each uses `getRow` at the current position. After the insert, Tokyo is at row 2. To keep targeting the same row across shifts, pass its ID from `getRow` to `replaceRow`, `insertBefore` or `deleteRow`.
 
 `withCsv(path, fn, options?)` returns what `fn` returns and closes the table even if `fn` throws. Await all I/O inside `fn`. With `openCsv`, you close the table yourself.
 
-Node’s `save(path)` snapshots the table when called and leaves it open. `close()` waits for saves already started. Await each save to catch its own errors. A save writes a temporary file in the destination directory, then creates a hard link at the requested path. This requires hard links and never overwrites a file, including the input. A crash or failed cleanup can leave a temporary directory. Cleanup failures emit a Node warning and leave the save result unchanged.
+Node’s `save(path)` snapshots the table when called and leaves it open. `close()` waits for saves already started. Await each save to catch its own errors. A save writes a temporary file in the destination directory, then creates a hard link at the requested path. By default this requires hard links and fails if the path exists.
+
+Use `await table.save(path, { overwrite: true })` to atomically rename the completed file over the destination, including the input. Open tables and pending reads keep using the original file. Reopen the path to read the saved bytes. This replaces a symlink itself and creates a new file with mode 0600 on POSIX (subject to umask). Existing metadata is lost. A crash or failed cleanup can leave a temporary directory. Cleanup failures emit a Node warning and leave the save result unchanged.
 
 On Node with `await using` support, `await using table = await openCsv(path)` calls `close()` on scope exit. Finish or cancel streams first.
 
@@ -44,6 +53,8 @@ Node’s `openCsv` and `withCsv` accept `checkFileChanges: true` in their option
 `openCsv` rejects directory paths with `EISDIR`.
 
 ## Browser
+
+Import `readRow` and `readRows` from `lazy-csv/browser` and pass a File or Blob in place of a path. The same positional edits work on a blob table. File paths, `withCsv` and `save` are Node-only.
 
 Your bundler must resolve `lazy-csv/browser`. `openBlob` takes a File or Blob and returns immediately. Here `destination` is a `WritableStream<Uint8Array>`.
 
@@ -65,7 +76,7 @@ export async function edit(file, destination) {
 
 ## Search up to 100 rows after the header
 
-I stop at the first Tokyo row and cap each source row at 8 MiB. Both entry points export `RowTooLargeError`, `CsvSyntaxError` and the types `Options`, `Source`, `RowId`, `Row`, `RowRange` and `CsvErrorCode`.
+The search stops at the first Tokyo row and caps each source row at 8 MiB. Both entry points export `RowTooLargeError`, `CsvSyntaxError` and the types `Options`, `Source`, `RowId`, `Row`, `RowRange` and `CsvErrorCode`.
 
 ```js
 import { openCsv, RowTooLargeError } from 'lazy-csv'
@@ -95,9 +106,9 @@ try {
 - After cancellation, retry with a fresh signal or omit it. Completed scan blocks retain confirmed row boundaries. An unfinished long record may need another scan.
 - `getRow(n)` uses zero-based positions after edits, including the header. Out-of-range requests reject with RangeError. Pass the issued ID object back to the same table. Compare original rows by `id.start` and inserted rows by `id.added`. Do not clone IDs.
 - Pass an optional AbortSignal with `getRow(n, { signal })`. Cancellation rejects with `signal.reason` when checked at dequeue, between reads, before retry or before returning a row. It cannot skip the queue or interrupt a pending read or synchronous parsing.
-- Edits are synchronous and take one or more string cells. Both insertion methods return editable, deletable IDs. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
+- ID-based edits are synchronous. Cell arrays must contain one or more strings. Insertions return editable, deletable IDs. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
-- `stream()` captures a snapshot at call time and returns a Node Readable or a browser `ReadableStream<Uint8Array>`. Unedited ranges retain their bytes. Saving requires writing the whole result to a separate destination. Keep the input immutable. Row reads are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering. Finish or cancel streams before calling `await table.close()`. Closing drains accepted row requests and active input reads, and rejects new row requests, edits and streams.
+- `stream()` captures a snapshot at call time and returns a Node Readable or a browser `ReadableStream<Uint8Array>`. Unedited ranges retain their bytes. Saving requires writing the whole result. Keep the input immutable. Row reads are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering. Finish or cancel streams before calling `await table.close()`. Closing drains accepted row requests and active input reads, and rejects new row requests, edits and streams.
 
 ## Delimiters and validation
 
@@ -139,7 +150,7 @@ Use nonnegative safe integers for sizes and counts. Keep `cacheBytes` positive. 
 
 ## What a jump costs
 
-I timed opening the file and jumping to the last row together. That first lookup scans the whole file. Later reads reuse the index until close.
+The first timing includes opening the file and jumping to the last row. That first lookup scans the whole file. Later reads reuse the index until close.
 
 On a 256 MiB variable-length ASCII file, opening and fetching the last row took **620 ms**. Subsequent random reads took **39 µs** per lookup. Peak process RSS was **123 MiB**, including checks. These are medians across three fresh Node.js 24.22.1 processes on Linux, with 256 random reads per run (median of run medians), shared CPU and likely warm OS cache. Results depend on hardware and row shape. A single 16 MiB ASCII row took 33,221 µs even on repeated reads.
 
