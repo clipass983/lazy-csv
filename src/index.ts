@@ -1,11 +1,17 @@
 import { dirname, isAbsolute, sep } from 'node:path'
-import { link, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
+import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { TableCore, collectRows, type Options } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
 export type FileOptions = Options & { checkFileChanges?: boolean }
+
+const prepareOverwrite = new WeakMap<LazyTable, (path: string) => Promise<void>>()
+
+function cleanup(dir: string) {
+  return rm(dir, { recursive: true, force: true }).catch(error => process.emitWarning(error))
+}
 
 export class LazyTable extends TableCore {
   [Symbol.asyncDispose]() {
@@ -24,9 +30,10 @@ export class LazyTable extends TableCore {
     const temp = dir + sep + 'output'
     try {
       await writeFile(temp, data, { flag: 'wx', mode: overwrite ? 0o600 : undefined })
+      if (overwrite) await prepareOverwrite.get(this)?.(path)
       await (overwrite ? rename : link)(temp, path)
     } finally {
-      await rm(dir, { recursive: true, force: true }).catch(error => process.emitWarning(error))
+      await cleanup(dir)
     }
   }
 
@@ -36,24 +43,83 @@ export class LazyTable extends TableCore {
 }
 
 export async function openCsv(path: string, options?: FileOptions) {
-  const file = await open(path, 'r')
+  let file = await open(path, 'r')
   try {
-    const stat = await file.stat()
+    let stat = await file.stat()
     if (stat.isDirectory()) throw Object.assign(new Error("Expected a file, got a directory"), { code: "EISDIR", path })
     const check = options?.checkFileChanges
-    return new LazyTable({
+    let snapshot: string | undefined
+    async function read(offset: number, length: number) {
+      const buffer = Buffer.allocUnsafe(length)
+      const { bytesRead } = await file.read(buffer, 0, length, offset)
+      if (check) {
+        const now = await file.stat()
+        if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) throw Error('Source file changed')
+      }
+      return buffer.subarray(0, bytesRead)
+    }
+
+    // On Windows, serialize handle changes with reads (including their stat checks).
+    let pending = Promise.resolve()
+    function enqueue<T>(task: () => Promise<T>) {
+      const result = pending.then(task)
+      pending = result.then(() => {}, () => {})
+      return result
+    }
+
+    const windows = process.platform === 'win32'
+    const table = new LazyTable({
       size: stat.size,
-      async read(offset, length) {
-        const buffer = Buffer.allocUnsafe(length)
-        const { bytesRead } = await file.read(buffer, 0, length, offset)
-        if (check) {
-          const now = await file.stat()
-          if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) throw Error('Source file changed')
+      read: windows ? (offset, length) => enqueue(() => read(offset, length)) : read,
+      async close() {
+        try {
+          await file.close()
+        } finally {
+          if (snapshot) await cleanup(snapshot)
         }
-        return buffer.subarray(0, bytesRead)
-      },
-      close: () => file.close()
+      }
     }, options)
+
+    async function* originalBytes() {
+      for (let offset = 0; offset < stat.size;) {
+        const chunk = await read(offset, Math.min(1024 * 1024, stat.size - offset))
+        if (!chunk.length) throw Error('Source file changed')
+        offset += chunk.length
+        yield chunk
+      }
+    }
+
+    if (windows) prepareOverwrite.set(table, destination => enqueue(async () => {
+      if (snapshot) return
+      // Compare file IDs without following a destination symlink.
+      const target = await lstat(destination, { bigint: true }).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+      })
+      if (!target?.isFile()) return
+      const input = await file.stat({ bigint: true })
+      if (target.dev !== input.dev || target.ino !== input.ino) return
+
+      // Windows can reject replacement of an open file. Keep the original
+      // bytes available even if the subsequent rename fails.
+      const dir = await mkdtemp(dirname(destination) + sep + '.lazy-csv-')
+      try {
+        const copy = dir + sep + 'input'
+        await writeFile(copy, originalBytes(), { flag: 'wx', mode: 0o600 })
+        const next = await open(copy, 'r')
+        const nextStat = await next.stat().catch(async error => {
+          await next.close()
+          throw error
+        })
+        const previous = file
+        file = next
+        stat = nextStat
+        snapshot = dir
+        await previous.close()
+      } finally {
+        if (!snapshot) await cleanup(dir)
+      }
+    }))
+    return table
   } catch (error) {
     await file.close()
     throw error

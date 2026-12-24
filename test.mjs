@@ -737,3 +737,50 @@ test('failed overwrite preserves the original and cleans up temporary files', as
   assert.equal(await readFile(path, 'utf8'), original)
   assert.deepEqual(await readdir(dir), ['in'])
 })
+
+test('Windows input handle closes before rename and a failed rename permits retry', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, {recursive:true, force:true}))
+  const path = join(dir, 'input'), out = join(dir, 'output')
+  await writeFile(path, 'a\nb\nc\n')
+  await writeFile(out, 'old')
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+  const opening = t.mock.method(fsPromises, 'open')
+  syncBuiltinESMExports()
+  let csv
+  try {
+    // Exercise the Windows branch on POSIX too.
+    Object.defineProperty(process, 'platform', {value:'win32'})
+    csv = await openCsv(path, {cacheBytes:1, checkFileChanges:true})
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    opening.mock.restore()
+    syncBuiltinESMExports()
+  }
+  t.after(() => csv.close())
+  const input = await opening.mock.calls[0].result
+  const before = csv.stream()
+  await csv.replaceRowAt(0, ['longer'])
+  await csv.save(out, {overwrite:true})
+  assert.equal(await readFile(out, 'utf8'), 'longer\nb\nc\n')
+  assert.ok(input.fd >= 0)
+  const failure = Object.assign(Error('busy'), {code:'EBUSY'})
+  const rename = t.mock.method(fsPromises, 'rename', async () => {
+    assert.equal(input.fd, -1)
+    throw failure
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(csv.save(path, {overwrite:true}), error => error === failure)
+  } finally {
+    rename.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(await readFile(path, 'utf8'), 'a\nb\nc\n')
+  assert.deepEqual((await csv.getRow(2)).cells, ['c'])
+  await csv.save(path, {overwrite:true})
+  assert.equal(await text(before), 'a\nb\nc\n')
+  assert.equal(await readFile(path, 'utf8'), 'longer\nb\nc\n')
+  await csv.close()
+  assert.deepEqual((await readdir(dir)).sort(), ['input', 'output'])
+})

@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
 - Read cells with `readRow` or `readRows` from a Node path or browser Blob.
 - Edit current positions with `replaceRowAt`, `insertBeforeAt` and `deleteRowAt` on both entries.
-- Node `save(path, { overwrite: true })` atomically replaces a destination, including the input. The default still refuses existing paths.
+- Node `save(path, { overwrite: true })` atomically replaces a destination, including the input. On Windows, the table keeps a temporary copy of the original input for reads until close. The default still refuses existing paths.
 
 ## 0.4.1
 - Node `close()` waits for accepted saves. Cleanup failures warn without changing the save result.
