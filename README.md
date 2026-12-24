@@ -8,9 +8,13 @@ For a single sequential pass, a forward-only parser is simpler. For a small file
 
 Node.js 22+ and browsers · ESM · No runtime dependencies · [Live demo](https://clipass983.github.io/lazy-csv/) · MIT
 
+[Node.js](#nodejs) · [Browser](#browser) · [TSV and validation](#delimiters-and-validation) · [Examples](examples/)
+
 ## Install
 
 `npm install lazy-csv`
+
+Runnable examples: [read and edit](examples/read-and-edit.mjs) · [browser Blob](examples/browser-blob.mjs) · [TSV validation](examples/tsv-validate.mjs). From a checkout, run `npm ci` first (it builds the package), then `node examples/read-and-edit.mjs`. In a project that installed the package, run `node node_modules/lazy-csv/examples/read-and-edit.mjs` instead.
 
 ### Node.js
 
@@ -24,6 +28,15 @@ const rows = await readRows('large.csv', [0, 1])
 ```
 
 Use `readRow` for one row and `readRows` for a few. Both accept `FileOptions` as a third argument and close the table even on error. `readRows` shares one index and returns rows in request order, including duplicates. A missing row rejects the whole call with RangeError.
+
+The delimiter is never detected from the filename or content. For TSV, pass it explicitly and check the column count: without it, lines can read as a single cell and even strict validation can pass.
+
+```js
+import { readRow } from 'lazy-csv'
+
+const header = await readRow('large.tsv', 0, { delimiter: '\t' })
+if (header.length !== 2) throw new Error('expected 2 columns; check the delimiter')
+```
 
 Use `withCsv` for edits or repeated lookups.
 
@@ -42,15 +55,7 @@ Await each `replaceRowAt(n, cells)`, `insertBeforeAt(n, cells)` or `deleteRowAt(
 
 `withCsv(path, fn, options?)` returns what `fn` returns and closes the table even if `fn` throws. Await all I/O inside `fn`. With `openCsv`, you close the table yourself.
 
-Node’s `save(path)` snapshots the table when called and leaves it open. `close()` waits for saves already started. Await each save to catch its own errors. A save writes a temporary file in the destination directory, then creates a hard link at the requested path. By default this requires hard links and fails if the path exists.
-
-Use `await table.save(path, { overwrite: true })` to atomically rename the completed file over the destination, including the input. Pending and later reads on the same table keep using the original bytes with the table’s edits. On Windows, replacing the input requires space for an extra copy of the original beside the destination. The table reads from that copy until `close()` removes it, even if the rename fails. Other open handles can still block replacement. A failed overwrite leaves the destination intact. Reopen the path to read the saved bytes. This replaces a symlink itself and creates a new file with mode 0600 on POSIX (subject to umask). Existing metadata is lost. A crash or failed cleanup can leave a temporary directory. Cleanup failures emit a Node warning and leave the save result unchanged.
-
-On Node with `await using` support, `await using table = await openCsv(path)` calls `close()` on scope exit. Finish or cancel streams first.
-
-Node’s `openCsv` and `withCsv` accept `checkFileChanges: true` in their options (`FileOptions`). This adds a stat call after each file read and rejects if the open file’s size or modification time differs from when it was opened. It is off by default. Cached reads, path replacements and changes with matching metadata can go undetected. Keep the input immutable.
-
-`openCsv` rejects directory paths with `EISDIR`.
+`save(path)` fails if the destination already exists. Use `await table.save(path, { overwrite: true })` to replace it, including the input file; existing metadata is not kept. Details: [Saving and file options](#saving-and-file-options).
 
 ## Browser
 
@@ -109,6 +114,18 @@ try {
 - ID-based edits are synchronous. Cell arrays must contain one or more strings. Insertions return editable, deletable IDs. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
 - `stream()` captures a snapshot at call time and returns a Node Readable or a browser `ReadableStream<Uint8Array>`. Unedited ranges retain their bytes. Saving requires writing the whole result. Keep the input immutable. Row reads are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering. Finish or cancel streams before calling `await table.close()`. Closing drains accepted row requests and active input reads, and rejects new row requests, edits and streams.
+
+## Saving and file options
+
+Node’s `save(path)` snapshots the table when called and leaves it open. `close()` waits for saves already started. Await each save to catch its own errors. A save writes a temporary file in the destination directory, then creates a hard link at the requested path. By default this requires hard links and fails if the path exists.
+
+Use `await table.save(path, { overwrite: true })` to atomically rename the completed file over the destination, including the input. Pending and later reads on the same table keep using the original bytes with the table’s edits. On Windows, replacing the input requires space for an extra copy of the original beside the destination. The table reads from that copy until `close()` removes it, even if the rename fails. Other open handles can still block replacement. A failed overwrite leaves the destination intact. Reopen the path to read the saved bytes. This replaces a symlink itself and creates a new file with mode 0600 on POSIX (subject to umask). Existing metadata is lost. A crash or failed cleanup can leave a temporary directory. Cleanup failures emit a Node warning and leave the save result unchanged.
+
+On Node with `await using` support, `await using table = await openCsv(path)` calls `close()` on scope exit. Finish or cancel streams first.
+
+Node’s `openCsv` and `withCsv` accept `checkFileChanges: true` in their options (`FileOptions`). This adds a stat call after each file read and rejects if the open file’s size or modification time differs from when it was opened. It is off by default. Cached reads, path replacements and changes with matching metadata can go undetected. Keep the input immutable.
+
+`openCsv` rejects directory paths with `EISDIR`.
 
 ## Delimiters and validation
 

@@ -1,7 +1,14 @@
 // Source bytes must stay immutable. Short reads are valid.
+/**
+ * Custom immutable input for `new LazyTable(source, options)`.
+ * Reads must support independent positional access for concurrent use.
+ */
 export interface Source {
+  /** Total size in bytes, a nonnegative safe integer. Must not change. */
   size: number
+  /** Return up to `length` bytes starting at `offset`. Short reads are retried. */
   read(offset: number, length: number): Promise<Uint8Array>
+  /** Release the input. Called by the table's `close()`. */
   close?(): Promise<void>
 }
 

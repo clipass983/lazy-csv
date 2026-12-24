@@ -7,6 +7,8 @@ import { readdirSync } from 'node:fs'
 
 const root = new URL('..', import.meta.url)
 const expected = new Set(['package.json', 'README.md', 'README.ja.md', 'CHANGELOG.md', 'LICENSE'])
+for (const file of readdirSync(new URL('examples', root)))
+  expected.add(`examples/${file}`)
 for (const file of readdirSync(new URL('src', root))) {
   if (!file.endsWith('.ts')) continue
   const base = file.slice(0, -3)

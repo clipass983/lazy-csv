@@ -4,26 +4,56 @@ import { Locator, parse } from './csv.js'
 import { Edits, type RowId } from './edits.js'
 export type { RowId, Source }
 
+/** Options shared by the Node.js and browser entry points. */
 export interface Options {
+  /**
+   * Field delimiter: a tab or one printable ASCII character other than `"`.
+   * Defaults to `','`. It is never detected from the filename or content,
+   * so TSV input needs `{ delimiter: '\t' }`; without it, lines can read as one cell.
+   */
   delimiter?: string
+  /** Reject malformed CSV syntax and UTF-8 while scanning. Default `false`. */
   strict?: boolean
+  /** Byte budget for the resident sparse index. Default 8388608 (8 MiB). */
   indexBudgetBytes?: number
+  /**
+   * Size of one cached input block. Must be positive. Default 65536.
+   * The cache holds up to 16 blocks totaling at most 1 MiB, or a single
+   * larger block; below 4 KiB it holds one block. For values from 4 KiB
+   * to below 1 MiB, `validate()` caches one additional 1 MiB block.
+   */
   cacheBytes?: number
+  /**
+   * Number of slots remembering the byte positions (start and end) of
+   * recently read rows, not their decoded cells. Default 0. Each slot
+   * reserves 24 bytes of `indexBudgetBytes`.
+   */
   recentRows?: number
+  /** Reject original rows larger than this many bytes in `getRow` and `rows`. */
   maxRowBytes?: number
 }
 
+/** One row: its stable ID and decoded cells. */
 export interface Row {
+  /** Pass back to the same table for ID-based edits. Do not clone. */
   id: RowId
   cells: string[]
 }
 
+/** Range for `rows()`. Positions are zero-based and include the header. */
 export interface RowRange {
+  /** First position. Default 0. */
   start?: number
+  /** End position, exclusive. Default is the end of the table. */
   end?: number
+  /** Cooperative cancellation between reads and rows. */
   signal?: AbortSignal
 }
 
+/**
+ * An original row exceeded `maxRowBytes`. Its `id` can still be used to
+ * replace or delete the row, and later rows remain accessible.
+ */
 export class RowTooLargeError extends RangeError {
   constructor(readonly id: RowId, readonly bytes: number, readonly limit: number) {
     super(`Source row has ${bytes} bytes, exceeding maxRowBytes (${limit})`)
@@ -35,6 +65,11 @@ const encoder = new TextEncoder()
 // Strip only the file BOM. Later rows may start with a literal U+FEFF.
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
 
+/**
+ * A large CSV/TSV table read in byte ranges with a sparse index.
+ * Row positions are zero-based and include the header. Keep the input
+ * immutable while the table is open, and call `close()` when done.
+ */
 export class TableCore {
   private readonly dialect: Dialect
   private reader: Reader
@@ -59,6 +94,7 @@ export class TableCore {
     this.locator = new Locator(this.reader, size, indexBudgetBytes, recentRows, this.dialect)
   }
 
+  /** Read and index counters: reads, bytes read/scanned, indexed rows and index bytes. */
   stats() {
     const { reads, bytesRead } = this.reader
     return { reads, bytesRead, ...this.locator.stats() }
@@ -68,19 +104,31 @@ export class TableCore {
     if (this.closing) throw Error('Closed table')
   }
 
+  /**
+   * Read the row at zero-based position `n` (the header is row 0), after edits.
+   * Rejects with `RangeError` when `n` is past the last row. Cancellation is
+   * cooperative: it cannot interrupt an in-flight read or synchronous parsing.
+   */
   async getRow(n: number, { signal }: { signal?: AbortSignal } = {}): Promise<Row> {
     const row = await this.lookup(n, signal)
     signal?.throwIfAborted()
-    if (!row) throw RangeError('Row out of range')
+    if (!row) throw RangeError(`Row ${n} is out of range (positions are zero-based and include the header)`)
     return row
   }
 
+  /**
+   * Lazily iterate rows in a range. Replacements between pulls are allowed;
+   * insert, append or delete invalidates the iterator. Reaching the end of
+   * the table ends iteration, even when `start` is beyond it.
+   */
   // Structural edits invalidate positions between pulls. Replacements are safe.
   async *rows({ start = 0, end, signal }: RowRange = {}): AsyncGenerator<Row, void> {
     this.check()
     if (!Number.isSafeInteger(start) || start < 0 ||
         (end !== undefined && (!Number.isSafeInteger(end) || end < start)))
-      throw RangeError('Invalid row range')
+      throw RangeError(`Invalid row range (start=${start}, end=${end}): ` +
+        'start and end must be nonnegative safe integers with start <= end ' +
+        '(positions are zero-based and include the header)')
     const revision = this.revision
     const verify = () => {
       signal?.throwIfAborted()
@@ -96,6 +144,11 @@ export class TableCore {
     }
   }
 
+  /**
+   * Strictly validate the whole original input (RFC 4180 and UTF-8),
+   * regardless of the `strict` option, and return its original row count.
+   * Edits are not included. Rows are not materialized.
+   */
   // Always strict, even on a loose table. Counts original rows.
   validate({ signal }: { signal?: AbortSignal } = {}): Promise<number> {
     return this.enqueue(() => this.locator.validate(signal))
@@ -115,7 +168,9 @@ export class TableCore {
   private lookup(n: number, signal?: AbortSignal): Promise<Row | undefined> {
     return this.enqueue(async () => {
       signal?.throwIfAborted()
-      if (!Number.isSafeInteger(n) || n < 0) throw RangeError('Invalid row')
+      if (!Number.isSafeInteger(n) || n < 0)
+        throw RangeError(`Invalid row ${n}: positions must be nonnegative safe integers, ` +
+          'zero-based and including the header')
       // Edits can shift n during either await.
       for (;;) {
         const shift = this.edits.shiftAt(n)
@@ -171,28 +226,34 @@ export class TableCore {
     return values
   }
 
+  /** Replace the row currently at position `n`. Await each positional edit in order. */
   async replaceRowAt(n: number, cells: readonly string[]) {
     this.replaceRow((await this.getRow(n)).id, cells)
   }
 
+  /** Delete the row currently at position `n`. Await each positional edit in order. */
   async deleteRowAt(n: number) {
     this.deleteRow((await this.getRow(n)).id)
   }
 
+  /** Insert a row before the row currently at position `n`. Returns the new row's ID. */
   async insertBeforeAt(n: number, cells: readonly string[]) {
     return this.insertBefore((await this.getRow(n)).id, cells)
   }
 
+  /** Replace the row with this ID, wherever it has shifted. Synchronous. */
   replaceRow(id: RowId, cells: readonly string[]) {
     this.edits.change(id, this.copy(cells))
   }
 
+  /** Delete the row with this ID, wherever it has shifted. Synchronous. */
   deleteRow(id: RowId) {
     this.check()
     this.edits.change(id, null)
     this.revision++
   }
 
+  /** Insert a row before the row with this ID. Returns the new row's ID. Synchronous. */
   insertBefore(id: RowId, cells: readonly string[]): RowId {
     this.check()
     if (!id) throw TypeError('Expected row ID')
@@ -201,6 +262,7 @@ export class TableCore {
     return added
   }
 
+  /** Append a row at the end, including on an empty file. Returns the new row's ID. */
   appendRow(cells: readonly string[]): RowId {
     const added = this.edits.insert(undefined, this.copy(cells))
     this.revision++
@@ -301,6 +363,10 @@ export class TableCore {
     }
   }
 
+  /**
+   * Wait for accepted row requests and started saves, then release the input.
+   * Finish or cancel streams first. Later reads and edits reject.
+   */
   close(): Promise<void> {
     return this.closing ??= Promise.allSettled([this.queue, ...this.outputs]).then(() => this.reader.close())
   }

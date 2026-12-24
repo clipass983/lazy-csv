@@ -1,5 +1,9 @@
 import type { Span } from './csv.js'
 
+/**
+ * Stable identity of one row, issued by `getRow`, `rows` or an insert.
+ * Pass the same object back to the same table; do not clone it.
+ */
 export type RowId = Readonly<Span> | Readonly<{ added: number }>
 type Added = { id: RowId; cells: string[]; group: Group | undefined; block: Block }
 type Group = { span: Span; before: AddedRows; replacement?: string[] | null }

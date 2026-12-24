@@ -1,18 +1,18 @@
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { pipeline } from 'node:stream/promises'
-import { openCsv } from 'lazy-csv'
+import { withCsv } from 'lazy-csv'
 
 const dir = await mkdtemp(tmpdir() + '/example-')
 try {
   const path = dir + '/cities.csv'
   await writeFile(path, 'city,value\nKyoto,1\nOsaka,2\n')
-  const table = await openCsv(path)
-  try {
-    const row = await table.getRow(1)
-    table.replaceRow(row.id, ['Tokyo', '42'])
-    table.insertBefore(row.id, ['Sapporo', '3'])
-    table.deleteRow((await table.getRow(3)).id)
+  await withCsv(path, async table => {
+    // Positional edits target the current row number. To keep editing the
+    // same row across inserts and deletes, use its ID from getRow instead.
+    await table.replaceRowAt(1, ['Tokyo', '42'])
+    await table.insertBeforeAt(1, ['Sapporo', '3'])
+    await table.deleteRowAt(3)
     await pipeline(table.stream(), process.stdout, { end: false })
-  } finally { await table.close() }
+  })
 } finally { await rm(dir, { recursive: true }) }

@@ -17,9 +17,9 @@ async function time(key, run) {
   await run()
   metrics[key] = +(performance.now()-start).toFixed(3)
 }
-async function drain() {
+async function drain(table = t) {
   let size = 0
-  for await (const chunk of t.stream()) size += chunk.length
+  for await (const chunk of table.stream()) size += chunk.length
   return size
 }
 if (mode === 'read') {
@@ -46,8 +46,13 @@ if (mode === 'read') {
     let length=0
     await time(key,()=>{for(let i=0;i<500000;i++) length+=d.encode(cells).length})
     assert.equal(length,500000*d.encode(cells).length)
-    for(let i=0;i<50000;i++) t.appendRow(cells)
-    await time(key+'Stream',drain)
+    // Fresh table per shape so appended rows do not accumulate across shapes.
+    const table = new LazyTable({ size: bytes.length, async read(p,n){ return bytes.subarray(p,p+n) } }, {strict:mixed})
+    for(let i=0;i<50000;i++) table.appendRow(cells)
+    let streamed
+    await time(key+'Stream',async()=>{ streamed = await drain(table) })
+    metrics[key+'StreamBytes'] = streamed
+    await table.close()
   }
 } else {
   const ids=[]

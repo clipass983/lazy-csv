@@ -196,12 +196,13 @@ test('package metadata, license and translated examples agree',async()=>{
   assert.match(await read('LICENSE'),/Copyright \(c\) 2026 clipasu/)
   assert.equal(pkg.scripts.prepare,'npm run build')
   const examples=await Promise.all(['README.md','README.ja.md'].map(async name=>
-    (await read(name)).split("```js").slice(1,3).map(block => block.split("```")[0])))
+    (await read(name)).split("```js").slice(1,4).map(block => block.split("```")[0])))
   assert.deepEqual(examples[0],examples[1])
   assert.match(examples[0][0],/await readRow\(/)
   assert.match(examples[0][0],/await readRows\(/)
-  assert.match(examples[0][1],/await table.replaceRowAt/)
-  assert.match(examples[0][1],/appendRow/)
+  assert.match(examples[0][1],/delimiter: '\\t'/)
+  assert.match(examples[0][2],/await table.replaceRowAt/)
+  assert.match(examples[0][2],/appendRow/)
 })
 
 test('inserted IDs survive sibling shifts and deletion of the original anchor', async () => {
@@ -783,4 +784,43 @@ test('Windows input handle closes before rename and a failed rename permits retr
   assert.equal(await readFile(path, 'utf8'), 'longer\nb\nc\n')
   await csv.close()
   assert.deepEqual((await readdir(dir)).sort(), ['input', 'output'])
+})
+
+test('out-of-range errors name the requested zero-based position', async () => {
+  await assert.rejects(table('a\nb\n').getRow(88),
+    { name: 'RangeError', message: 'Row 88 is out of range (positions are zero-based and include the header)' })
+})
+
+test('invalid row positions name the value and the requirement', async () => {
+  const csv = table('a\nb\n')
+  for (const n of [-1, 1.1, NaN])
+    await assert.rejects(csv.getRow(n), { name: 'RangeError',
+      message: `Invalid row ${n}: positions must be nonnegative safe integers, ` +
+        'zero-based and including the header' })
+  await assert.rejects(csv.rows({ start: -1 }).next(), { name: 'RangeError',
+    message: 'Invalid row range (start=-1, end=undefined): start and end must be ' +
+      'nonnegative safe integers with start <= end ' +
+      '(positions are zero-based and include the header)' })
+  await assert.rejects(csv.rows({ start: 2, end: 1 }).next(),
+    /Invalid row range \(start=2, end=1\)/)
+  await assert.rejects(csv.rows({ end: 1.5 }).next(),
+    /Invalid row range \(start=0, end=1\.5\)/)
+})
+
+test('save to an existing path explains the choice without staging paths', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const src = join(dir, 'in.csv'), out = join(dir, 'out.csv')
+  await writeFile(src, 'a\n')
+  await withCsv(src, async table => {
+    await table.save(out)
+    await assert.rejects(table.save(out), error =>
+      error.code === 'EEXIST' &&
+      error.path === out &&
+      error.message.includes('Destination already exists') &&
+      error.message.includes('{ overwrite: true }') &&
+      !error.message.includes('.lazy-csv-') &&
+      error.cause?.code === 'EEXIST')
+  })
+  assert.deepEqual((await readdir(dir)).sort(), ['in.csv', 'out.csv'])
 })

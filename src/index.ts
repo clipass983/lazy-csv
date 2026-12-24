@@ -5,7 +5,15 @@ import { TableCore, collectRows, type Options } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
-export type FileOptions = Options & { checkFileChanges?: boolean }
+/** Node.js file options: the shared `Options` plus file-change detection. */
+export type FileOptions = Options & {
+  /**
+   * After each file read, reject if the open file's size or modification
+   * time changed since opening. Off by default; cached reads and same-size,
+   * same-mtime changes can go undetected. Keep the input immutable.
+   */
+  checkFileChanges?: boolean
+}
 
 const prepareOverwrite = new WeakMap<LazyTable, (path: string) => Promise<void>>()
 
@@ -13,11 +21,20 @@ function cleanup(dir: string) {
   return rm(dir, { recursive: true, force: true }).catch(error => process.emitWarning(error))
 }
 
+/** Node.js table over a file or custom `Source`. See `openCsv` and `withCsv`. */
 export class LazyTable extends TableCore {
+  /** Close the table on scope exit with `await using`. Finish streams first. */
   [Symbol.asyncDispose]() {
     return this.close()
   }
 
+  /**
+   * Write the edited result to `path`, snapshotting the table at call time.
+   * The table stays open; await each save to catch its own errors.
+   * By default an existing destination fails with `EEXIST`. With
+   * `{ overwrite: true }` the completed file atomically replaces the
+   * destination, including the input file; existing metadata is not kept.
+   */
   async save(path: string, { overwrite = false }: { overwrite?: boolean } = {}): Promise<void> {
     const data = this.chunks()
     if (path.endsWith('/') || path.endsWith(sep)) throw Object.assign(new Error('Expected a file path, got a directory path'), { code: 'EISDIR', path })
@@ -31,17 +48,35 @@ export class LazyTable extends TableCore {
     try {
       await writeFile(temp, data, { flag: 'wx', mode: overwrite ? 0o600 : undefined })
       if (overwrite) await prepareOverwrite.get(this)?.(path)
-      await (overwrite ? rename : link)(temp, path)
+      try {
+        await (overwrite ? rename : link)(temp, path)
+      } catch (error) {
+        if (!overwrite && (error as NodeJS.ErrnoException).code === 'EEXIST')
+          throw Object.assign(
+            new Error(`Destination already exists: ${path}. Save to a new path or pass { overwrite: true } to replace it`, { cause: error }),
+            { code: 'EEXIST', path })
+        throw error
+      }
     } finally {
       await cleanup(dir)
     }
   }
 
+  /**
+   * Stream the edited result as bytes. Captures a snapshot at call time;
+   * unedited ranges keep their original bytes.
+   */
   stream(): Readable {
     return Readable.from(this.chunks(), { objectMode: false })
   }
 }
 
+/**
+ * Open a CSV/TSV file as a table. Reads no data until the first row access.
+ * The delimiter is not detected from the filename: pass
+ * `{ delimiter: '\t' }` for TSV. You close the table yourself, or use
+ * `withCsv`. Directory paths reject with `EISDIR`.
+ */
 export async function openCsv(path: string, options?: FileOptions) {
   let file = await open(path, 'r')
   try {
@@ -126,6 +161,10 @@ export async function openCsv(path: string, options?: FileOptions) {
   }
 }
 
+/**
+ * Open a file, run `run(table)`, and close the table even if it throws.
+ * Returns what `run` returns. Await all I/O inside `run`.
+ */
 export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Promise<T>, options?: FileOptions) {
   const table = await openCsv(path, options)
   try {
@@ -135,10 +174,16 @@ export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Pr
   }
 }
 
+/**
+ * Read the cells of several zero-based positions (header included), in
+ * request order including duplicates, sharing one index. One missing row
+ * rejects the whole call with `RangeError`.
+ */
 export function readRows(path: string, positions: readonly number[], options?: FileOptions) {
   return withCsv(path, table => collectRows(table, positions), options)
 }
 
+/** Read the cells of one zero-based position (header included). */
 export async function readRow(path: string, n: number, options?: FileOptions) {
   return (await readRows(path, [n], options))[0]
 }

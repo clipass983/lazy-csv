@@ -93,7 +93,7 @@ const STR = {
     drop: "CSV・TSVをドロップまたは選択（UTF-8）",
     last: "最終行へ", rand: "ランダムな行", position: "行番号（0から）", go: "この行を読む",
     cancel: "キャンセル", first: "先頭のセル（移動前に変更を反映してください）", apply: "この行に反映",
-    note: "見出しも1行です。生成後は最終行、手元のファイルは先頭行を表示します。未読部分は順に走査し、索引を再利用します。手元のファイルで最終行・ランダムを選ぶと全行を検証します。表示は1行1 MiBまで。編集はメモリ内のみで、再生成や別ファイルを開くと消えます。",
+    note: "見出しも1行です。生成後は最終行、手元のファイルは先頭行を表示します。未読部分は順に走査し、索引を再利用します。手元のファイルで最終行・ランダムを選ぶと全行を検証します。表示は1行1 MiBまで。編集はメモリ内のみで、再生成や別ファイルを開くと消えます。TSVの区切りは拡張子で判定していますが、これはデモ側の処理です。ライブラリでは { delimiter: '\\t' } の指定が必要です。",
     initial: "CSVを生成するか、ファイルを選んでください。",
     generating: "生成中", reading: "読み込み中", counting: "行数を確認中", stopped: "キャンセルしました",
     invalid: "範囲内の整数を入力してください。", empty: "ファイルが空です。", error: "エラー",
@@ -114,7 +114,7 @@ const STR = {
     drop: "Drop or choose a UTF-8 CSV or TSV file",
     last: "Jump to last row", rand: "Random row", position: "Row (from 0)", go: "Read row",
     cancel: "Cancel", first: "First cell (apply changes before moving)", apply: "Apply to row",
-    note: "Headers count as rows. Generation shows the last row. Local files open at row 0. Jumps scan previously unread rows and reuse the index. Last and random validate the entire local file to count rows. Display limit is 1 MiB per row. Edits stay in memory until you generate or open another file.",
+    note: "Headers count as rows. Generation shows the last row. Local files open at row 0. Jumps scan previously unread rows and reuse the index. Last and random validate the entire local file to count rows. Display limit is 1 MiB per row. Edits stay in memory until you generate or open another file. The demo picks the TSV delimiter from the file extension; that is demo behavior only — the library needs an explicit { delimiter: '\\t' }.",
     initial: "Generate a CSV or choose a file.",
     generating: "Generating", reading: "Reading", counting: "Counting rows", stopped: "Cancelled",
     invalid: "Enter a whole number within the row range.", empty: "The file is empty.", error: "Error",
@@ -145,7 +145,7 @@ function duration(ms) {
 
 const ROWS = 1000000;
 let table, size, count, current, controller, measurement;
-let currentBlob, naiveMs, lastJumpMs;
+let currentBlob, naiveMs, lastJump, naiveMeasuring = false;
 let status = "initial", detail = "";
 
 function render() {
@@ -164,9 +164,12 @@ function render() {
   // Disabling a focused button can scroll to the top. run() guards re-entry.
   for (const id of ["last","rand","rownum","go"]) $(id).disabled = !table || count === 0;
   $("cancel").hidden = !controller;
-  $("editor").hidden = !current;
+  // A failed or cancelled jump must not leave the previous row editable:
+  // the input shows the target, so show the failure until a jump succeeds.
+  const failed = ["invalid","error","stopped","empty"].includes(status);
+  $("editor").hidden = !current || failed;
   $("out").classList.toggle("error", ["invalid","error","empty"].includes(status));
-  $("out").textContent = current
+  $("out").textContent = current && !failed
     ? (["reading","counting","generating"].includes(status) ? s[status] + "…\n" : "") +
       (status === "edited" ? s.edited + " · " : "") + s.row + " " + fmt(current.n) + "\n" +
       current.cells.map((cell, i) => "[" + i + "] " + cell).join("\n")
@@ -196,25 +199,25 @@ function render() {
   if (naiveMs != null) metric(s.naive, duration(naiveMs));
   const ratio = $("ratio");
   ratio.replaceChildren();
-  if (naiveMs != null && lastJumpMs > 0 && measurement) {
-    const times = naiveMs / lastJumpMs;
+  if (naiveMs != null && lastJump?.ms > 0) {
+    const times = naiveMs / lastJump.ms;
     const timesText = times >= 100 ? fmt(Math.round(times))
       : times >= 10 ? times.toFixed(1) : times.toFixed(2);
     const sub = document.createElement("span");
     sub.className = "sub2";
-    sub.textContent = (measurement.read > 0 ? s.speedupSub : s.speedupSubCached)
+    sub.textContent = (lastJump.read > 0 ? s.speedupSub : s.speedupSubCached)
       .replace("{naive}", duration(naiveMs))
-      .replace("{jump}", duration(lastJumpMs))
-      .replace("{read}", fmt(Math.max(1, Math.round(size / measurement.read))));
+      .replace("{jump}", duration(lastJump.ms))
+      .replace("{read}", fmt(Math.max(1, Math.round(size / lastJump.read))));
     if (times >= 1) {
       ratio.append(s.speedup.replace("{×}", timesText), sub);
     } else {
       sub.textContent = s.firstAccessSub
         .replace("{naive}", duration(naiveMs))
-        .replace("{jump}", duration(lastJumpMs));
+        .replace("{jump}", duration(lastJump.ms));
       ratio.append(s.firstAccess, sub);
     }
-  } else if (table && size <= 67108864 && naiveMs == null) {
+  } else if (naiveMeasuring) {
     ratio.textContent = s.measuring;
   } else {
     ratio.textContent = "";
@@ -242,8 +245,10 @@ async function run(operation) {
   try {
     await operation(signal);
   } catch (e) {
-    status = signal.aborted ? "stopped" : e.message === "Row out of range" ? "invalid" : "error";
-    detail = status === "error" ? String(e.message ?? e) : "";
+    status = signal.aborted ? "stopped" : /^Row \d+ is out of range/.test(e.message) ? "invalid" : "error";
+    // Keep detail (the target row) for invalid and stopped; show the
+    // message itself only for errors.
+    if (status === "error") detail = String(e.message ?? e);
   } finally {
     const read = (table?.stats().bytesRead ?? 0) - (table === previous ? before : 0);
     measurement = { read, ms: performance.now() - start };
@@ -258,16 +263,20 @@ $("cancel").onclick = () => controller?.abort();
 async function jump(n, signal) {
   if (!Number.isSafeInteger(n) || n < 0 || (count != null && n >= count)) {
     status = "invalid";
+    detail = Number.isFinite(n) ? fmt(n) : "";
     return;
   }
   $("rownum").value = n;
   status = "reading";
   detail = fmt(n);
   render();
-  const jumpStart = performance.now();
+  const jumpStart = performance.now(), before = table.stats().bytesRead;
   const { id, cells } = await table.getRow(n, { signal });
-  lastJumpMs = performance.now() - jumpStart;
+  const jumpMs = performance.now() - jumpStart, jumpRead = table.stats().bytesRead - before;
   signal.throwIfAborted();
+  // Time and bytes of one successful fetch, kept together for the ratio.
+  // Edits and other operations must not overwrite either half.
+  lastJump = { ms: jumpMs, read: jumpRead };
   $("cell").value = cells[0] ?? "";
   // A textarea exposes CRLF and CR as LF. Compare against its displayed value.
   current = { n, id, cells, displayed: $("cell").value };
@@ -277,13 +286,21 @@ async function jump(n, signal) {
 function measureNaive(blob) {
   // Reading and splitting large files can exhaust browser memory.
   if (blob.size > 67108864 || typeof setTimeout !== "function") return;
+  naiveMeasuring = true;
   setTimeout(async () => {
     if (blob !== currentBlob || naiveMs != null) return;
     const start = performance.now();
-    const lines = (await blob.text()).split("\n");
+    let lines;
+    try {
+      lines = (await blob.text()).split("\n");
+    } catch {
+      if (blob === currentBlob) { naiveMeasuring = false; render(); }
+      return;
+    }
     void lines[lines.length - 1];
     if (blob !== currentBlob) return;
     naiveMs = performance.now() - start;
+    naiveMeasuring = false;
     render();
   }, 50);
 }
@@ -292,7 +309,8 @@ async function open(blob, generated, signal) {
   await table?.close();
   table = null;
   currentBlob = blob;
-  naiveMs = lastJumpMs = null;
+  naiveMs = lastJump = null;
+  naiveMeasuring = false;
   current = measurement = null;
   $("cell").value = "";
   size = blob.size;
@@ -305,7 +323,7 @@ async function open(blob, generated, signal) {
     await jump(generated ? ROWS : 0, signal);
     measureNaive(blob);
   } catch (e) {
-    if (generated || e.message !== "Row out of range") throw e;
+    if (generated || !/^Row \d+ is out of range/.test(e.message)) throw e;
     count = 0;
     detail = "";
     status = "empty";
@@ -346,7 +364,7 @@ $("seek").onsubmit = e => {
 $("editor").onsubmit = e => {
   e.preventDefault();
   const row = current, value = $("cell").value;
-  if (!row || value === row.displayed) return;
+  if (!row || value === row.displayed || !["row","edited"].includes(status)) return;
   run(() => {
     const cells = row.cells.slice();
     cells[0] = value;

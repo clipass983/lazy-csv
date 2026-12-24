@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.3
+- Document that the delimiter is never detected: TSV needs `{ delimiter: '\t' }`, or lines can read as one cell and validation can still pass. The demo now says its extension-based choice is demo behavior only.
+- Add JSDoc to the public API so editor hovers explain row numbering, missing-row failures, `validate()` scope and `save()` defaults. Type declarations carry the comments; JavaScript output stays comment-free.
+- `save()` to an existing path now reports that the destination exists and suggests a new path or `{ overwrite: true }`, keeping `code: 'EEXIST'` and the original error as `cause`.
+- Out-of-range errors name the requested position: `Row 88 is out of range (positions are zero-based and include the header)`.
+- Add runnable examples under `examples/` (read and edit, browser Blob, TSV validation) to the package, and rewrite `example.mjs` with `withCsv` and positional edits.
+- Move save and file-option details out of the README opening into their own section, with Node.js, Browser, TSV and examples links up front.
+- Invalid row positions now name the value and the requirement, and the `cacheBytes`/`recentRows` hover text matches the actual cache and recent-row slots. The demo hides the editor after a failed or cancelled jump so the previous row cannot be edited by mistake, and its speed ratio always pairs one fetch's time with that fetch's bytes.
+
 ## 0.4.2
 - Read cells with `readRow` or `readRows` from a Node path or browser Blob.
 - Edit current positions with `replaceRowAt`, `insertBeforeAt` and `deleteRowAt` on both entries.
