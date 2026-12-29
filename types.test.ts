@@ -1,7 +1,22 @@
+import { Blob as NodeBlob, File as NodeFile } from 'node:buffer'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import type { LazyTable } from 'lazy-csv'
-import type { LazyTable as BrowserTable } from 'lazy-csv/browser'
+import { openCsv, readRow, readRows, withCsv, type LazyTable, type Row } from 'lazy-csv'
+import { BlobSource, openBlob, readRow as browserRow, readRows as browserRows, type LazyTable as BrowserTable } from 'lazy-csv/browser'
+import { openBlob as openReadOnly, readRow as one, readRows as many, type ReadTable } from 'lazy-csv/read'
+
+function callbacks(path: string, skip: boolean, pending: PromiseLike<number>) {
+  const maybe: Promise<Row | undefined> = withCsv(path, t => skip ? undefined : t.getRow(0))
+  const mixed: Promise<number | Row> = withCsv(path, t => skip ? t.validate() : t.getRow(0))
+  const value: Promise<number> = withCsv(path, () => pending)
+  const explicit: Promise<number> = withCsv<number>(path, async t => t.validate())
+  // @ts-expect-error the callback result is awaited
+  const nested: Promise<Promise<number>> = withCsv(path, t => t.validate())
+  // @ts-expect-error the explicit result type still constrains the callback
+  withCsv<number>(path, () => 'wrong')
+  // @ts-expect-error options belong after the callback
+  withCsv(path, { strict: true }, () => {})
+}
 
 async function edits(table: LazyTable | BrowserTable) {
   const { id } = await table.getRow(0)
@@ -17,6 +32,12 @@ async function edits(table: LazyTable | BrowserTable) {
   }
   // @ts-expect-error at least one cell is required
   table.appendRow([])
+  // @ts-expect-error use deleteRowAt for numeric positions
+  table.deleteRow(0)
+  // @ts-expect-error use replaceRow for issued IDs
+  table.replaceRowAt(id, ['b'])
+  // @ts-expect-error a readonly empty tuple is still empty
+  table.insertBeforeAt(0, [] as const)
   for await (const row of table.rows()) {
     const key: number = 'added' in row.id ? row.id.added : row.id.start
     table.replaceRow(row.id, [String(key)])
@@ -45,6 +66,11 @@ async function streams(table: LazyTable, browser: BrowserTable, sink: Writable) 
   stream.setEncoding('utf8')
   stream.on('data', chunk => {
     const bytes: Uint8Array = chunk
+  })
+  stream.on('data', function (chunk) {
+    this.pause().pipe(sink)
+    // @ts-expect-error the listener receiver is still a byte stream
+    this.setEncoding('utf8')
   })
   const handler = (chunk: Uint8Array) => {}
   stream.once('data', handler).addListener('data', handler)
@@ -109,9 +135,56 @@ async function streams(table: LazyTable, browser: BrowserTable, sink: Writable) 
   stream.destroy()
 }
 
-import { openBlob as openReadOnly, readRow as one, readRows as many, type ReadTable } from 'lazy-csv/read'
-import { readRow, readRows } from 'lazy-csv'
-import { readRow as browserRow, readRows as browserRows } from 'lazy-csv/browser'
+async function operators(table: LazyTable, signal: AbortSignal) {
+  const stream = table.stream()
+  const chunks: Uint8Array[] = await stream.toArray({ signal })
+  const selected = stream.filter(c => c.length > 0, { concurrency: 2 }).drop(1).take(2)
+  const first: Uint8Array | undefined = await selected.find(c => c[0] === 10)
+  const size: number = await stream.reduce(async (n, c) => n + c.byteLength, 0)
+  const mapped: Readable = stream.map(c => c.byteLength, { signal })
+  await stream.forEach(c => { chunks.push(c) })
+  // @ts-expect-error collection preserves the chunk type
+  const text: string[] = await stream.toArray()
+  // @ts-expect-error filtering and slicing preserve byte chunks
+  selected.on('data', (s: string) => {})
+  // @ts-expect-error callback parameters are bytes
+  stream.forEach((s: string) => {})
+  // @ts-expect-error mapped inputs are bytes
+  stream.map(c => c.trim())
+  // @ts-expect-error flatMap inputs are bytes
+  stream.flatMap(c => c.split(','))
+  // @ts-expect-error predicates see bytes
+  stream.some(c => c.trim())
+  // @ts-expect-error predicate inputs do not promise Buffer methods
+  stream.every(c => c.readUInt32LE() > 0)
+  // @ts-expect-error find may miss
+  const found: Uint8Array = await stream.find(() => true)
+  // @ts-expect-error a numeric accumulator does not change the input type
+  stream.reduce((n, c) => n + c.trim().length, 0)
+}
+
+// node:buffer and DOM Blob streams use different reader declarations.
+function inputs(path: string, blob: NodeBlob, file: NodeFile) {
+  const editable: BrowserTable = openBlob(file)
+  const reader: ReadTable = openReadOnly(blob)
+  const source = new BlobSource(blob)
+  browserRow(blob, 0)
+  browserRows(file, [0] as const)
+  one(file, 0)
+  many(blob, [0])
+  // @ts-expect-error the Node entry expects a path
+  openCsv(blob)
+  // @ts-expect-error a path is not a Blob
+  openBlob(path)
+  // @ts-expect-error bytes must be wrapped in a Blob
+  one(new Uint8Array(), 0)
+  // @ts-expect-error file change checks are Node-only
+  browserRow(file, 0, { checkFileChanges: true })
+  // @ts-expect-error browser tables cannot save to a path
+  editable.save(path)
+  // @ts-expect-error the read-only entry has no output stream
+  reader.stream()
+}
 
 function cancelReads(path: string, blob: Blob, signal: AbortSignal) {
   readRow(path, 0, { signal, checkFileChanges: true })
@@ -122,6 +195,12 @@ function cancelReads(path: string, blob: Blob, signal: AbortSignal) {
   many(blob, [0], { signal })
   // @ts-expect-error a signal must be an AbortSignal
   readRow(path, 0, { signal: true })
+  // @ts-expect-error pass the signal in an options object
+  browserRows(blob, [0], signal)
+  // @ts-expect-error the signal is for a request, not for opening the table
+  openReadOnly(blob, { signal })
+  // @ts-expect-error positions must be an array
+  many(blob, 0, { signal })
 }
 
 function readOnly(blob: Blob) {

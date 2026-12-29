@@ -1,6 +1,6 @@
 import { TableCore } from './editable.js'
 import type { Options } from './core.js'
-import { BlobSource } from './blob.js'
+import { BlobSource, type BlobInput } from './blob.js'
 export { BlobSource }
 
 export {
@@ -34,7 +34,7 @@ export class LazyTable extends TableCore {
  * Return an editable table over a File or Blob immediately, without reading
  * bytes. Pass `{ delimiter: '\t' }` for TSV. Await `close()` when done.
  */
-export function openBlob(blob: Blob, options?: Options): LazyTable {
+export function openBlob(blob: BlobInput, options?: Options): LazyTable {
   return new LazyTable(new BlobSource(blob), options)
 }
 

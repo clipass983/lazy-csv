@@ -1,5 +1,5 @@
 import { rowRequest, ReadTable, type Options, type ReadOptions } from './core.js'
-import { BlobSource } from './blob.js'
+import { BlobSource, type BlobInput } from './blob.js'
 export { ReadTable }
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
@@ -8,7 +8,7 @@ export { RowTooLargeError, type Options, type Source, type RowId, type Row, type
  * Return a read-only table over a File or Blob immediately, without reading
  * bytes. Pass `{ delimiter: '\t' }` for TSV. Await `close()` when done.
  */
-export function openBlob(blob: Blob, options?: Options): ReadTable {
+export function openBlob(blob: BlobInput, options?: Options): ReadTable {
   return new ReadTable(new BlobSource(blob), options)
 }
 
@@ -20,13 +20,17 @@ export function openBlob(blob: Blob, options?: Options): ReadTable {
  * `TypeError`. Pass `{ signal }` to cancel the whole request. Closes the
  * table even on failure.
  */
-export async function readRows(blob: Blob, positions: readonly number[], options?: ReadOptions) {
+export async function readRows(blob: BlobInput, positions: readonly number[], options?: ReadOptions) {
   const table = openBlob(blob, options)
+  let request, rows
   try {
-    return await rowRequest(positions, options)(table)
+    request = rowRequest(positions, options)
+    rows = await request.read(table)
   } finally {
     await table.close()
   }
+  request.signal?.throwIfAborted()
+  return rows
 }
 
 /**
@@ -34,6 +38,6 @@ export async function readRows(blob: Blob, positions: readonly number[], options
  * failure. Positions are zero-based and include the header. Invalid or
  * missing positions reject with `RangeError`. Pass `{ signal }` to cancel the read.
  */
-export async function readRow(blob: Blob, n: number, options?: ReadOptions) {
+export async function readRow(blob: BlobInput, n: number, options?: ReadOptions) {
   return (await readRows(blob, [n], options))[0]
 }

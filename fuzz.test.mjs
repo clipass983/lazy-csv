@@ -173,9 +173,10 @@ test('reject sparse cells, missing anchors and malformed source reads',async()=>
 })
 
 test('close drains accepted requests and concurrent close callers await source close',async()=>{
+  const started=Promise.withResolvers(), release=Promise.withResolvers()
   let done=false, calls=0
   const t=new LazyTable({size:1,read:async()=>Buffer.from('a'),
-    async close(){calls++; await new Promise(r=>setTimeout(r,10));done=true}})
+    async close(){calls++;started.resolve();await release.promise;done=true}})
   const pending=t.getRow(0)
   const closing=t.close()
   const again=t.close().then(()=>done)
@@ -183,6 +184,9 @@ test('close drains accepted requests and concurrent close callers await source c
   assert.throws(()=>t.stream(),/Closed/)
   assert.throws(()=>t.appendRow(['x']),/Closed/)
   assert.deepEqual((await pending).cells,['a'])
+  await started.promise
+  assert.equal(t.close(),closing)
+  release.resolve()
   assert.equal(await again,true)
   await closing
   assert.equal(calls,1)

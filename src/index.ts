@@ -1,6 +1,7 @@
 import { dirname, isAbsolute, sep } from 'node:path'
 import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
+import type { Abortable } from 'node:events'
 import { TableCore } from './editable.js'
 import { checkOptions, rowRequest, type Options, type ReadOptions } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
@@ -24,9 +25,14 @@ type ByteListener<E extends keyof ByteEventMap> = (...args: ByteEventMap[E]) => 
 type CustomEvent<E> = E extends keyof ByteEventMap ? never : E
 
 interface ListenerMethod<Stream> {
-  <E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): Stream
+  <E extends keyof ByteEventMap>(event: E, listener: (this: Stream, ...args: ByteEventMap[E]) => void): Stream
   <E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): Stream
 }
+
+type ByteOp<T> = (chunk: Uint8Array, options?: Abortable) => T | Promise<T>
+type ByteReducer<T> = (previous: T, chunk: Uint8Array, options?: Abortable) => T | Promise<T>
+type OpOptions = Parameters<Readable['forEach']>[1]
+type MapOptions = Parameters<Readable['map']>[1]
 
 interface ByteMembers {
   on: ListenerMethod<this>
@@ -57,6 +63,22 @@ interface ByteMembers {
   [Symbol.asyncIterator](): NodeJS.AsyncIterator<Uint8Array>
   iterator(options?: Parameters<Readable['iterator']>[0]): NodeJS.AsyncIterator<Uint8Array>
   read(size?: number): Uint8Array | null
+
+  // Readable's operators otherwise expose chunks as any. Only transforms
+  // that can change the chunk type return a general Readable.
+  toArray(options?: Abortable): Promise<Uint8Array[]>
+  forEach(fn: ByteOp<void>, options?: OpOptions): Promise<void>
+  map(fn: ByteOp<unknown>, options?: MapOptions): Readable
+  flatMap(fn: ByteOp<unknown>, options?: OpOptions): Readable
+  filter(fn: ByteOp<boolean>, options?: MapOptions): ByteReadable
+  take(limit: number, options?: Abortable): ByteReadable
+  drop(limit: number, options?: Abortable): ByteReadable
+  some(fn: ByteOp<boolean>, options?: OpOptions): Promise<boolean>
+  every(fn: ByteOp<boolean>, options?: OpOptions): Promise<boolean>
+  find<T extends Uint8Array>(fn: (chunk: Uint8Array, options?: Abortable) => chunk is T, options?: OpOptions): Promise<T | undefined>
+  find(fn: ByteOp<boolean>, options?: OpOptions): Promise<Uint8Array | undefined>
+  reduce(fn: ByteReducer<Uint8Array>): Promise<Uint8Array>
+  reduce<T>(fn: ByteReducer<T>, initial: T, options?: Abortable): Promise<T>
 }
 
 /**
@@ -242,7 +264,12 @@ export async function openCsv(path: string, options?: FileOptions) {
  * whose `errors` are in that order and whose `cause` is the callback error.
  * A single failure passes through unchanged.
  */
-export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Promise<T>, options?: FileOptions) {
+export async function withCsv<T>(
+  path: string,
+  // Infer the entire return type before awaiting it, even for mixed sync/async branches.
+  run: (table: LazyTable) => T | PromiseLike<NoInfer<T>>,
+  options?: FileOptions
+): Promise<Awaited<T>> {
   if (typeof run !== 'function') throw TypeError('Callback must be second in withCsv(path, callback, options?)')
   const table = await openCsv(path, options)
   let result
@@ -269,7 +296,10 @@ export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Pr
  * Closes the table even on failure.
  */
 export async function readRows(path: string, positions: readonly number[], options?: ReadOptions<FileOptions>) {
-  return withCsv(path, rowRequest(positions, options), options)
+  const { read, signal } = rowRequest(positions, options)
+  const rows = await withCsv(path, read, options)
+  signal?.throwIfAborted()
+  return rows
 }
 
 /**

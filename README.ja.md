@@ -87,7 +87,7 @@ await withCsv('input.csv', async table => {
 
 `replaceRowAt(n, cells)`、`insertBeforeAt(n, cells)`、`deleteRowAt(n)` は 1 件ずつ await します。いずれも `getRow(n)` で現在の位置を調べるため、対象行がなければ `RangeError` になります。`replaceRowAt` と `insertBeforeAt` は呼び出し時に `cells` をコピーしてから行を取得します。`await insertBeforeAt(...)` の結果は新しい行の `RowId` です。挿入後の Tokyo の行番号は 2 です。位置が変わっても同じ行を編集するには、`getRow` で取得した ID を `replaceRow`、`insertBefore`、`deleteRow` に渡します。
 
-`await withCsv(path, fn, options?)` はコールバックの結果を返し、例外時もテーブルを閉じます。第 2 引数にはコールバックを渡します。ここに設定オブジェクトを渡すと `TypeError` になります。読み書きはコールバック内で await してください。`await openCsv(path, options?)` で開いた場合は、自分で `finally` から `await table.close()` を呼びます。
+`await withCsv(path, fn, options?)` は `fn` の戻り値（値または Promise）を await し、例外時もテーブルを閉じます。`fn` の前に設定を渡すと `TypeError` になります。読み書きは `fn` 内で await してください。`await openCsv(path, options?)` で開いた場合は `finally` で `await table.close()` を呼びます。
 
 `fn` と `close()` の片方だけが失敗すると、`await withCsv(...)` で元の例外がそのまま発生します。両方が失敗すると `AggregateError` が発生し、`errors[0]` と `cause` にコールバックの例外、`errors[1]` に `close()` の例外が入ります。
 
@@ -115,7 +115,7 @@ try {
 
 ## 読み取り専用
 
-ブラウザでも Node.js でも、`lazy-csv/read` なら編集・ストリーム出力の実装を読み込まずに File や Blob を読めます。
+`lazy-csv/read` なら編集・ストリーム出力の実装を読み込まずに File や Blob を読めます。両方の Blob 入口で Node.js の `node:buffer` の `File` と `Blob` も使えます。
 
 ```js
 import { readRow, readRows } from 'lazy-csv/read'
@@ -159,7 +159,7 @@ try {
 
 ## キャンセル
 
-3 つの入口すべてで、`readRow(input, n, { signal })` または `readRows(input, positions, { signal })` のように第 3 引数の設定に `AbortSignal` を渡せます。中断は呼び出し全体に適用され、`readRows` は途中までの結果を返さずに失敗します。
+3 つの入口すべてで、`readRow(input, n, { signal })` または `readRows(input, positions, { signal })` のように第 3 引数の設定に `AbortSignal` を渡せます。どちらもテーブルを閉じた後に、呼び出し時のシグナルを再確認します。`close()` の処理中に中断した場合も、終了処理を待ってから結果を一切返さずに失敗します。
 
 開いたテーブルでは `getRow(n, { signal })`、`rows({ start, end, signal })`、`validate({ signal })` の形で渡します。これらのメソッドでは、設定に `null` や配列を指定した場合、`signal` の値が不正な場合、設定引数の位置またはその直後にシグナルを直接渡した場合に `TypeError` になります。`rows({}, end)` のように第 2 引数に数値を渡しても `TypeError` になります。`rows` が引数を検査するのは初回取得時です。
 
@@ -172,7 +172,7 @@ try {
 - 編集には同じテーブルで発行された ID オブジェクトをブランド付きの `RowId` 型のまま使います。`"added" in id` で追加行（通し番号 `id.added`）と元行（元の行番号 `id.index` とバイト範囲 `[id.start, id.end)`）を判別できます。同じ行を再取得しても別のオブジェクトになる場合があるため、同じテーブル内では `id.start` または `id.added` で比較します。複製した ID、別のテーブルの ID、削除済みの行の ID は使えません。
 - どちらの `LazyTable` でも `replaceRow(id, cells)`、`deleteRow(id)`、`insertBefore(id, cells)`、`appendRow(cells)` は同期的に実行され、挿入と追記は `RowId` を返します。セルの配列には 1 個以上の文字列が必要です。`insertBefore` は挿入先グループの改行を引き継ぎ、なければ LF を使います。置換は元の終端改行を保ちます。
 - `appendRow` は空ファイルにも使え、読み込みを行いません。追加行を行番号で取得するときは元ファイルの末尾の確定が必要です。追記は元の終端 LF または CRLF を継承します。終端改行なしなら LF で区切り、最終行は改行なしです。末尾がデータの CR なら、その CR を保つため区切りを CRLF にします。
-- `stream()` は呼び出し時点の編集を反映し、未編集範囲は元のバイトを保ちます。ブラウザ用入口では `ReadableStream<Uint8Array>`、Node.js では `ByteReadable` を返します。Node.js の非同期反復と `'data'` リスナーは `Uint8Array` を受け取り、`read()` は `Uint8Array | null` を返します。`ByteReadable` のままでは `setEncoding` が型エラーになるので、テキストが必要なら先に `Readable` 型の変数に代入します。
+- `stream()` は呼び出し時点の編集を反映し、未編集範囲は元のバイトを保ちます。ブラウザでは `ReadableStream<Uint8Array>`、Node.js では `ByteReadable` を返します。Node.js の非同期反復、`'data'` リスナー、`forEach` や `reduce` は `Uint8Array` を受け取ります。`read()` の戻り値は `Uint8Array | null` です。テキストが必要なら `Readable` 型に代入してから `setEncoding` を呼びます。
 - 入力は変更しないでください。行取得と検証は直列化されます。探索中の編集で指定位置の行が変わると、`getRow` はその位置を再確認します。処理順を確実にするには取得完了後に編集します。
 - 全ストリームの終了またはキャンセル後に `await table.close()` を呼びます。受付済みの行取得・検証・保存と進行中の入力読み込みの完了を待ちます。終了処理の開始後は新しい読み取り・編集・出力はできません。`close()` を繰り返し呼ぶと同じ Promise が返ります。
 

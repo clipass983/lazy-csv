@@ -311,10 +311,11 @@ export function rowRequest(positions: readonly number[], options: ReadOptions = 
   const signal = readSignal(options)
   signal?.throwIfAborted()
   const request = [...positions]
-  return async (table: ReadTable) => {
+  async function read(table: ReadTable) {
     const rows: string[][] = []
     for (const n of request) rows.push((await table.getRow(n, { signal })).cells)
     signal?.throwIfAborted()
     return rows
   }
+  return { read, signal }
 }

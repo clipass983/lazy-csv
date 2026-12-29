@@ -197,13 +197,48 @@ test('package metadata, license and translated examples agree',async()=>{
   assert.match(await read('LICENSE'),/Copyright \(c\) 2026 clipasu/)
   assert.equal(pkg.scripts.prepare,'npm run build')
   const examples=await Promise.all(['README.md','README.ja.md'].map(async name=>
-    (await read(name)).split("```js").slice(1,4).map(block => block.split("```")[0])))
+    (await read(name)).split("```js").slice(1).map(block => block.split("```")[0])))
   assert.deepEqual(examples[0],examples[1])
   assert.match(examples[0][0],/await readRow\(/)
   assert.match(examples[0][0],/await readRows\(/)
   assert.match(examples[0][1],/delimiter: '\\t'/)
   assert.match(examples[0][2],/await table.replaceRowAt/)
   assert.match(examples[0][2],/appendRow/)
+})
+
+test('public entry points resolve to matching JS and declarations in dist', async () => {
+  const pkg = JSON.parse(await readFile(new URL('package.json', import.meta.url), 'utf8'))
+  assert.ok(pkg.files.includes('dist'))
+  assert.ok(pkg.files.includes('examples'))
+  const common = ['readRow', 'readRows', 'CsvSyntaxError', 'RowTooLargeError']
+  const entries = {
+    '.': ['openCsv', 'withCsv', 'LazyTable'],
+    './browser': ['openBlob', 'LazyTable', 'BlobSource'],
+    './read': ['openBlob', 'ReadTable']
+  }
+  assert.deepEqual(Object.keys(pkg.exports).sort(), Object.keys(entries).sort())
+  for (const [key, names] of Object.entries(entries)) {
+    const specifier = pkg.name + key.slice(1)
+    const target = pkg.exports[key]
+    assert.match(target.import, /^\.\/dist\/\w+\.js$/)
+    assert.equal(target.types, target.import.replace(/\.js$/, '.d.ts'))
+    assert.ok((await readFile(new URL(target.types, import.meta.url))).length)
+    assert.equal(import.meta.resolve(specifier), new URL(target.import, import.meta.url).href)
+    assert.deepEqual(Object.keys(await import(specifier)).sort(), [...common, ...names].sort())
+  }
+})
+
+test('Node stream operators retain bytes and await an async reducer', async () => {
+  const t = table('東京,1\nOsaka,2\n', 2)
+  try {
+    const chunks = await t.stream().filter(chunk => chunk.length > 0).take(1).toArray()
+    assert.equal(chunks.length, 1)
+    assert.ok(chunks[0] instanceof Uint8Array)
+    const size = await t.stream().reduce(async (total, chunk) => total + chunk.byteLength, 0)
+    assert.equal(size, Buffer.byteLength('東京,1\nOsaka,2\n'))
+  } finally {
+    await t.close()
+  }
 })
 
 test('inserted IDs survive sibling shifts and deletion of the original anchor', async () => {
@@ -416,6 +451,16 @@ test('withCsv diagnoses a misplaced or missing callback before opening the path'
   const expected = { name: 'TypeError', message: /withCsv\(path, callback, options\?\)/ }
   await assert.rejects(withCsv(import.meta.filename, { strict: true }, () => {}), expected)
   await assert.rejects(withCsv('.'), expected)
+})
+
+test('withCsv awaits a thenable before closing and returns its resolved value', async () => {
+  let opened
+  const result = await withCsv(import.meta.filename, table => {
+    opened = table
+    return { then(resolve, reject) { table.getRow(0).then(resolve, reject) } }
+  })
+  assert.equal(result.id.index, 0)
+  await assert.rejects(opened.getRow(0), /Closed/)
 })
 
 test('withCsv forwards options, waits for save and closes on success and failure', async t => {
@@ -757,6 +802,38 @@ test('one-shot reads validate and capture the signal on all three entries', asyn
     options.signal = new AbortController().signal
     controller.abort(reason)
     await assert.rejects(pending, error => error === reason)
+  }
+})
+
+test('one-shot reads honor the captured signal while waiting for close on all three entries', async t => {
+  const { ReadTable } = await import('lazy-csv/read')
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'in'), data = 'a\nb'
+  await writeFile(path, data)
+  const close = ReadTable.prototype.close
+  for (const entry of ['lazy-csv', 'lazy-csv/read', 'lazy-csv/browser']) {
+    const { readRow, readRows } = await import(entry)
+    const input = entry === 'lazy-csv' ? path : new Blob([data])
+    for (const [read, positions] of [[readRow, 1], [readRows, [1, 0]], [readRows, []]]) {
+      const started = Promise.withResolvers(), release = Promise.withResolvers()
+      const closing = t.mock.method(ReadTable.prototype, 'close', async function () {
+        const done = close.call(this)
+        started.resolve()
+        await release.promise
+        return done
+      })
+      const controller = new AbortController(), reason = Error('cancel during close')
+      const options = { signal: controller.signal }
+      const pending = read(input, positions, options)
+      await started.promise
+      options.signal = new AbortController().signal
+      controller.abort(reason)
+      release.resolve()
+      await assert.rejects(pending, error => error === reason)
+      assert.equal(closing.mock.callCount(), 1)
+      closing.mock.restore()
+    }
   }
 })
 

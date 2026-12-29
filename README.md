@@ -87,7 +87,7 @@ await withCsv('input.csv', async table => {
 
 Await each `replaceRowAt(n, cells)`, `insertBeforeAt(n, cells)` or `deleteRowAt(n)` in order. Each calls `getRow(n)` at the current position, so a missing target rejects with `RangeError`. `replaceRowAt` and `insertBeforeAt` copy `cells` when called, before looking up the row. `insertBeforeAt` resolves to the new `RowId`. After the insert, Tokyo is at position 2. To keep targeting the same row across shifts, pass its ID from `getRow` to `replaceRow`, `insertBefore` or `deleteRow`.
 
-`await withCsv(path, fn, options?)` returns the callback result and closes the table even if `fn` throws. The callback must be the second argument. Passing the options there raises `TypeError`. Await all I/O inside `fn`. With `await openCsv(path, options?)`, call `await table.close()` yourself in `finally`.
+`await withCsv(path, fn, options?)` awaits the callback result and closes the table even if `fn` throws. The callback can return a value or a promise. Passing options before `fn` raises `TypeError`. Await all I/O inside `fn`. With `await openCsv(path, options?)`, call `await table.close()` in `finally`.
 
 If either `fn` or `close()` fails on its own, `withCsv` rejects with the original error. If both fail, it rejects with an `AggregateError`. Its `errors[0]` and `cause` hold the callback error, and `errors[1]` holds the close error.
 
@@ -115,7 +115,7 @@ try {
 
 ## Read-only
 
-Use `lazy-csv/read` in a browser or Node.js to read a File or Blob without loading the editor or stream writer.
+Use `lazy-csv/read` to read a File or Blob without loading the editor or stream writer. Both Blob entries also accept Node.js `File` and `Blob` from `node:buffer`.
 
 ```js
 import { readRow, readRows } from 'lazy-csv/read'
@@ -159,7 +159,7 @@ To distinguish a row that exceeds `maxRowBytes` from an out-of-range position, c
 
 ## Cancellation
 
-On all three entries, pass an `AbortSignal` in the third argument of `readRow(input, n, { signal })` or `readRows(input, positions, { signal })`. The signal applies to the whole request. An aborted `readRows` rejects without returning partial results.
+On all three entries, pass an `AbortSignal` in the third argument of `readRow(input, n, { signal })` or `readRows(input, positions, { signal })`. Both helpers check the original signal again after closing the table. If you abort while `close()` is pending, the helper waits for it to finish and rejects without returning any rows.
 
 On an open table, use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. These methods reject malformed options (such as `null` or an array), invalid signals and a bare signal in or immediately after the options slot with `TypeError`. `rows` also rejects a numeric second argument, even in `rows({}, end)`. It checks arguments on the first pull.
 
@@ -172,7 +172,7 @@ When an abort is observed, the operation rejects with `signal.reason`. Checks ha
 - Keep the branded `RowId` object for edits on the same table. Use `"added" in id` to distinguish added rows (`id.added`, a serial number) from originals (`id.index`, the original row number, and `[id.start, id.end)`, the original byte range). Compare `id.start` or `id.added` within one table. Separate lookups may issue different objects for the same row. Copies, IDs from other tables and deleted IDs are rejected.
 - On either `LazyTable`, `replaceRow(id, cells)`, `deleteRow(id)`, `insertBefore(id, cells)` and `appendRow(cells)` are synchronous. Inserts and appends return a `RowId`. Cell arrays must contain one or more strings. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
-- `stream()` captures edits at call time. Unedited ranges retain their bytes. The browser entry returns a `ReadableStream<Uint8Array>`. Node.js returns a `ByteReadable`. Async iteration and `'data'` listeners receive `Uint8Array`, and `read()` returns `Uint8Array | null`. TypeScript rejects `setEncoding` on this type. Assign to `Readable` first for text.
+- `stream()` captures edits at call time. Unedited ranges retain their bytes. Browsers get a `ReadableStream<Uint8Array>`. On Node.js, `ByteReadable` delivers `Uint8Array` chunks to async iteration, `'data'` listeners and operators such as `forEach` and `reduce`. `read()` returns `Uint8Array | null`. For text, assign to `Readable` before calling `setEncoding`.
 - Keep the input immutable. Lookups and validations are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering.
 - Finish or cancel streams before calling `await table.close()`. Closing waits for accepted lookups, validations, saves and active input reads. New reads, edits and outputs fail once closing starts. Repeated calls return the same promise.
 
