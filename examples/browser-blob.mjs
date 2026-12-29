@@ -1,9 +1,5 @@
-// Browser entry point: read and edit a File or Blob without uploading it.
-// This file also runs under Node.js, which provides Blob. From a checkout,
-// run `npm ci` first, then:
-//   node examples/browser-blob.mjs
-// In a project that installed the package:
-//   node node_modules/lazy-csv/examples/browser-blob.mjs
+// Run after building: node examples/browser-blob.mjs
+// Or after installing: node node_modules/lazy-csv/examples/browser-blob.mjs
 // In a browser, pass the File from an <input type="file"> instead of `blob`.
 import { openBlob, readRow } from 'lazy-csv/browser'
 
@@ -15,7 +11,7 @@ const table = openBlob(blob)
 try {
   await table.replaceRowAt(1, ['Tokyo', '10'])
   table.appendRow(['Kyoto', '3'])
-  // Stream the edited result; in a browser, pipe it to a download or upload.
+  // text() buffers the whole result. For large files, await table.stream().pipeTo(destination).
   console.log(await new Response(table.stream()).text())
 } finally {
   await table.close()

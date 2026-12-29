@@ -96,6 +96,7 @@ export class LazyTable extends TableCore {
    * By default an existing destination fails with `EEXIST`. With
    * `{ overwrite: true }` the completed file atomically replaces the
    * destination, including the input file; existing metadata is not kept.
+   * For the same path, await each overwrite before starting the next one.
    */
   async save(path: string, options: { overwrite?: boolean } = {}): Promise<void> {
     checkOptions(options, typeof options === 'boolean' ? 'pass { overwrite: true } instead' : 'pass { overwrite }', 'save options')
@@ -236,14 +237,24 @@ export async function openCsv(path: string, options?: FileOptions) {
 /**
  * Open a file, run `run(table)`, and close the table even if it throws.
  * Returns what `run` returns. Await all I/O inside `run`.
+ * If both `run` and `close()` fail, rejects with an `AggregateError`
+ * containing both errors in that order. A single failure passes through unchanged.
  */
 export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Promise<T>, options?: FileOptions) {
   const table = await openCsv(path, options)
+  let result
   try {
-    return await run(table)
-  } finally {
-    await table.close()
+    result = await run(table)
+  } catch (error) {
+    try {
+      await table.close()
+    } catch (closeError) {
+      throw new AggregateError([error, closeError], 'withCsv callback and close failed', { cause: error })
+    }
+    throw error
   }
+  await table.close()
+  return result
 }
 
 /**

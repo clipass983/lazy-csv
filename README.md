@@ -8,7 +8,7 @@ For a single sequential pass, a forward-only parser is simpler. For a small file
 
 Node.js 22+ and browsers · ESM · No runtime dependencies · [Live demo](https://clipass983.github.io/lazy-csv/) · MIT
 
-[Node.js](#nodejs) · [Browser](#browser) · [TSV and validation](#delimiters-and-validation) · [Examples](examples/)
+[Node.js](#nodejs) · [Browser](#browser) · [Read-only](#read-only) · [TSV and validation](#delimiters-and-validation) · [Examples](examples/)
 
 ## Install
 
@@ -16,36 +16,48 @@ Node.js 22+ and browsers · ESM · No runtime dependencies · [Live demo](https:
 
 The Node.js entry (`lazy-csv`) requires `@types/node` in TypeScript projects. Install it with `npm install -D @types/node`.
 
-Runnable examples: [read and edit](examples/read-and-edit.mjs) · [browser Blob](examples/browser-blob.mjs) · [TSV validation](examples/tsv-validate.mjs). From a checkout, run `npm ci` first (it builds the package), then `node examples/read-and-edit.mjs`. In a project that installed the package, run `node node_modules/lazy-csv/examples/read-and-edit.mjs` instead.
+[Read and edit](examples/read-and-edit.mjs) · [Browser Blob](examples/browser-blob.mjs) · [Read-only Blob](examples/read-only.mjs) · [TSV validation](examples/tsv-validate.mjs)
 
-### Node.js
+All four examples run on Node.js. To try the read-only example, use the command for your setup.
 
-These examples assume `large.csv` starts with the header `city,value` followed by `Tokyo,1`. Row numbers start at 0 and include the header.
+- In a checkout, run `npm run build` then `node examples/read-only.mjs`. On a fresh checkout, `npm ci` installs dependencies and builds the package.
+- With the package installed, run `node node_modules/lazy-csv/examples/read-only.mjs`.
+
+Try each snippet separately in a `.mjs` file. The file examples create sample files in the current directory and fail if a name is taken. Use an empty directory. Row numbers start at 0 and include the header.
+
+## Node.js
 
 ```js
+import { writeFile } from 'node:fs/promises'
 import { readRow, readRows } from 'lazy-csv'
 
-const city = await readRow('large.csv', 1)       // ['Tokyo', '1']
-const rows = await readRows('large.csv', [0, 1])
+await writeFile('cities.csv', 'city,value\nTokyo,1\n', { flag: 'wx' })
+console.log(await readRow('cities.csv', 1))        // ['Tokyo', '1']
+console.log(await readRows('cities.csv', [0, 1]))  // [['city', 'value'], ['Tokyo', '1']]
 ```
 
 Use `readRow` for one row and `readRows` for a few. Both accept `FileOptions` as a third argument and close the table even on error. `readRows` shares one index and returns rows in request order, including duplicates. It copies the positions at call time. Node.js also captures file options before opening the file. A missing row rejects the whole call with RangeError.
 
-The delimiter is never detected from the filename or content. For TSV, pass it explicitly and check the column count: without it, lines can read as a single cell and even strict validation can pass. Unknown option keys are ignored for compatibility. If the header has only one column, check for a typo such as `delimeter` instead of `delimiter`. In TypeScript, use `satisfies Options` on the options object literal to catch typos.
+The delimiter is never detected from the filename or content. For TSV, pass it explicitly and check the column count. Otherwise, lines can read as a single cell and even strict validation can pass. Unknown option keys are ignored for compatibility. If the header has only one column, check for a typo such as `delimeter` instead of `delimiter`. In TypeScript, use `satisfies Options` on the options object literal to catch typos.
 
 ```js
+import { writeFile } from 'node:fs/promises'
 import { readRow } from 'lazy-csv'
 
-const header = await readRow('large.tsv', 0, { delimiter: '\t' })
+await writeFile('cities.tsv', 'city\tvalue\nTokyo\t1\n', { flag: 'wx' })
+const header = await readRow('cities.tsv', 0, { delimiter: '\t' })
 if (header.length !== 2) throw new Error('expected 2 columns; check the delimiter')
+console.log(header)  // ['city', 'value']
 ```
 
 Use `withCsv` for edits or repeated lookups.
 
 ```js
+import { writeFile } from 'node:fs/promises'
 import { withCsv } from 'lazy-csv'
 
-await withCsv('large.csv', async table => {
+await writeFile('input.csv', 'city,value\nTokyo,1\n', { flag: 'wx' })
+await withCsv('input.csv', async table => {
   await table.replaceRowAt(1, ['Tokyo', '2'])
   await table.insertBeforeAt(1, ['Osaka', '3'])
   table.appendRow(['Kyoto', '7'])
@@ -57,40 +69,53 @@ Await each `replaceRowAt(n, cells)`, `insertBeforeAt(n, cells)` or `deleteRowAt(
 
 `withCsv(path, fn, options?)` returns what `fn` returns and closes the table even if `fn` throws. Await all I/O inside `fn`. With `openCsv`, you close the table yourself.
 
+If either `fn` or `close()` fails on its own, `withCsv` rejects with the original error. If both fail, it rejects with an `AggregateError`. Its `errors[0]` and `cause` hold the callback error, and `errors[1]` holds the close error.
+
 `save(path)` fails if the destination already exists. Use `await table.save(path, { overwrite: true })` to replace it, including the input file; existing metadata is not kept. Details: [Saving and file options](#saving-and-file-options).
 
 ## Browser
 
-Import `readRow` and `readRows` from `lazy-csv/browser` and pass a File or Blob in place of a path. The same positional edits work on a blob table. File paths, `withCsv` and `save` are Node-only.
-
-For read-only access, import `openBlob` from `lazy-csv/read` to skip loading the editor and stream writer. It returns a table with `getRow`, `rows`, `validate`, `stats` and `close`. For a custom source, use `new ReadTable(source, options)` from the same entry point. This entry also provides `readRow` and `readRows` with the same arguments as the browser entry. Both close the table even on failure.
-
-Your bundler must resolve `lazy-csv/browser`. `openBlob` takes a File or Blob and returns immediately. Here `destination` is a `WritableStream<Uint8Array>`.
+Use a bundler or import map that resolves `lazy-csv/browser` and `lazy-csv/read`. Both accept a File or Blob in `readRow`, `readRows` and `openBlob`. For edits, use `lazy-csv/browser`. Its `openBlob` returns an editable table immediately. File paths, `withCsv` and `save` are Node-only.
 
 ```js
 import { openBlob } from 'lazy-csv/browser'
 
-export async function edit(file, destination) {
-  const table = openBlob(file)
-  try {
-    table.appendRow(['Kyoto', '7'])
-    await table.stream().pipeTo(destination)
-  } finally {
-    await table.close()
-  }
+const blob = new Blob(['city,value\nTokyo,1\n'])
+const table = openBlob(blob)
+try {
+  await table.replaceRowAt(1, ['Tokyo', '2'])
+  table.appendRow(['Kyoto', '7'])
+  console.log(await new Response(table.stream()).text())
+} finally {
+  await table.close()
 }
 ```
 
-`BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`. Output is pulled on demand. Cancel the reader if stopping early.
+`text()` buffers the whole result. For large files, use `await table.stream().pipeTo(destination)` with a `WritableStream<Uint8Array>`. Output is pulled on demand. Cancel the reader if stopping early. `BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`.
+
+## Read-only
+
+Use `lazy-csv/read` in a browser or Node.js to read a File or Blob without loading the editor or stream writer. Both helpers close the table even on failure. `readRows` preserves request order and duplicates.
+
+```js
+import { readRow, readRows } from 'lazy-csv/read'
+
+const blob = new Blob(['city,value\nTokyo,1\nOsaka,2\n'])
+console.log(await readRow(blob, 0))           // ['city', 'value']
+console.log(await readRows(blob, [2, 1, 2]))  // [['Osaka', '2'], ['Tokyo', '1'], ['Osaka', '2']]
+```
+
+To reuse the index, call `openBlob` and close the table in `finally`. It provides `getRow`, `rows`, `validate` and `stats`. For a custom source, use `new ReadTable(source, options)` from the same entry point.
 
 ## Search up to 100 rows after the header
 
 The search stops at the first Tokyo row and caps each source row at 8 MiB. All entry points export `RowTooLargeError`, `CsvSyntaxError` and the types `Options`, `Source`, `RowId`, `Row`, `RowRange` and `CsvErrorCode`. The Node.js entry also exports the `ByteReadable` type.
 
 ```js
-import { openCsv, RowTooLargeError } from 'lazy-csv'
+import { openBlob, RowTooLargeError } from 'lazy-csv/read'
 
-const table = await openCsv('large.csv', { maxRowBytes: 8 * 1024 * 1024 })
+const blob = new Blob(['city,value\nOsaka,2\nTokyo,1\n'])
+const table = openBlob(blob, { maxRowBytes: 8 * 1024 * 1024 })
 try {
   for await (const { id, cells } of table.rows({ start: 1, end: 101 })) {
     if (cells[0] === 'Tokyo') {
@@ -124,6 +149,19 @@ try {
 Node’s `save(path)` snapshots the table when called and leaves it open. `close()` waits for saves already started. Await each save to catch its own errors. A save writes a temporary file in the destination directory, then creates a hard link at the requested path. By default this requires hard links and fails if the path exists.
 
 Use `await table.save(path, { overwrite: true })` to atomically rename the completed file over the destination, including the input. Pending and later reads on the same table keep using the original bytes with the table’s edits. On Windows, replacing the input requires space for an extra copy of the original beside the destination. The table reads from that copy until `close()` removes it, even if the rename fails. Other open handles can still block replacement. A failed overwrite leaves the destination intact. Reopen the path to read the saved bytes. This replaces a symlink itself and creates a new file with mode 0600 on POSIX (subject to umask). Existing metadata is lost. A crash or failed cleanup can leave a temporary directory. Cleanup failures emit a Node warning and leave the save result unchanged.
+
+**Concurrent overwrites of the same path can finish out of order.** The last successful rename determines the file contents, so an earlier save can overwrite a newer snapshot with older data. To preserve the order of your edits, await each save before starting the next one.
+
+```js
+import { withCsv } from 'lazy-csv'
+
+await withCsv('large.csv', async table => {
+  await table.replaceRowAt(1, ['Tokyo', '2'])
+  await table.save('edited.csv', { overwrite: true })
+  await table.replaceRowAt(1, ['Tokyo', '3'])
+  await table.save('edited.csv', { overwrite: true })
+})
+```
 
 On Node with `await using` support, `await using table = await openCsv(path)` calls `close()` on scope exit. Finish or cancel streams first.
 

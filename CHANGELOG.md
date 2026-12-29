@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- When both the `withCsv` callback and `close()` fail, `withCsv` rejects with an `AggregateError` containing the callback error first and the close error second. Single failures pass through unchanged.
+- Both READMEs explain how concurrent overwrites of the same path can leave an older snapshot on disk and show how to await saves in sequence.
 - After a successful `validate()`, the extra 1 MiB validation block is released when it cannot be reused, instead of staying resident until close.
 - `rows` rejects a numeric second argument with guidance to use `rows({ start, end })`. It, `getRow` and `validate` also reject an AbortSignal immediately after the options argument. Pass `{ signal }` in the options slot.
 - Both READMEs show when `recentRows: 1` saves rescanning and how it affects the index budget.

@@ -197,6 +197,36 @@ test('permissive mode keeps loose quotes, CR and original malformed bytes',async
   assert.deepEqual(await buffer(t.stream()),bytes)
 })
 
+test('deleting a blank row preserves leading U+FEFF, NULs and a final empty field', async () => {
+  for (const delimiter of ['\t', ' ', '~']) {
+    const last = '\uFEFF\0' + delimiter + '"a""' + delimiter + '\r\n\0b"' + delimiter
+    const cells = ['\uFEFF\0', 'a"' + delimiter + '\r\n\0b', '']
+    const options = { delimiter, cacheBytes: 1 }
+    const t = source('\n' + last, options)
+    assert.equal(await t.validate(), 2)
+    assert.deepEqual((await t.getRow(1)).cells, cells)
+    await t.deleteRowAt(0)
+    const out = await buffer(t.stream())
+    assert.deepEqual(out, Buffer.from('\uFEFF' + last))
+    const reopened = source(out, options)
+    assert.deepEqual(await Array.fromAsync(reopened.rows(), r => r.cells), [cells])
+    await reopened.close()
+    await t.close()
+  }
+})
+
+test('truncated UTF-8 leaves the closing quote and NUL intact in loose TSV', async () => {
+  const header = Buffer.from('\uFEFFh\r\n')
+  const row = Buffer.from([0x22, 0xe2, 0x82, 0x22, 9, 0xc2, 0, 9, 10])
+  const t = source(Buffer.concat([header, row, Buffer.from('end')]),
+    { delimiter: '\t', strict: false, cacheBytes: 1 })
+  await assert.rejects(t.validate(), fails('INVALID_UTF8', 1, header.length + 3))
+  assert.deepEqual((await t.getRow(1)).cells, ['\uFFFD', '\uFFFD\0', ''])
+  await t.replaceRowAt(2, ['new\0value'])
+  assert.deepEqual(await buffer(t.stream()), Buffer.concat([header, row, Buffer.from('new\0value')]))
+  await t.close()
+})
+
 test('failed strict scan counts examined bytes but does not commit bad checkpoints',async()=>{
   const t=source('ok\nwrong"end',{cacheBytes:100})
   await assert.rejects(t.getRow(1),fails('BARE_QUOTE',1,8))

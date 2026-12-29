@@ -428,6 +428,42 @@ test('withCsv forwards options, waits for save and closes on success and failure
   assert.deepEqual((await readdir(dir)).sort(), ['in','out'])
 })
 
+test('withCsv preserves single failures and reports callback then close when both fail', async () => {
+  const path = import.meta.filename
+  const failure = Object.freeze(new CsvSyntaxError('BARE_QUOTE', 0, 1))
+  const closing = Object.freeze(Error('close failed'))
+  const fail = () => { throw failure }
+  let calls = 0
+  function withFailedClose(run) {
+    return withCsv(path, table => {
+      const close = table.close.bind(table)
+      table.close = async () => {
+        calls++
+        await close()
+        throw closing
+      }
+      return run(table)
+    })
+  }
+
+  await assert.rejects(withCsv(path, fail), error => error === failure)
+  await assert.rejects(withFailedClose(() => 42), error => error === closing)
+  for (const [run, reason] of [
+    [fail, failure],
+    [() => Promise.reject(undefined), undefined]
+  ]) {
+    await assert.rejects(withFailedClose(run), error => {
+      assert.ok(error instanceof AggregateError)
+      assert.equal(error.errors.length, 2)
+      assert.equal(error.errors[0], reason)
+      assert.equal(error.errors[1], closing)
+      assert.equal(error.cause, reason)
+      return true
+    })
+  }
+  assert.equal(calls, 3)
+})
+
 test('save cleans up after a partial read failure and supports empty output', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'csv-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

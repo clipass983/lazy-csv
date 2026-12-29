@@ -8,7 +8,7 @@ lazy-csvは、大きなUTF-8のCSVやTSVをすべてメモリに読み込まず�
 
 Node.js 22 以降・ブラウザ · ESM · 実行時依存なし · [デモ](https://clipass983.github.io/lazy-csv/) · MIT
 
-[Node.js](#nodejs) · [ブラウザ](#ブラウザ) · [TSVと入力検証](#区切り文字と入力検証) · [実行例](examples/)
+[Node.js](#nodejs) · [ブラウザ](#ブラウザ) · [読み取り専用](#読み取り専用) · [TSVと入力検証](#区切り文字と入力検証) · [実行例](examples/)
 
 ## インストール
 
@@ -16,36 +16,48 @@ Node.js 22 以降・ブラウザ · ESM · 実行時依存なし · [デモ](htt
 
 TypeScript で Node.js 入口（`lazy-csv`）を使うには `@types/node` が必要です。`npm install -D @types/node` で導入してください。
 
-実行可能な例: [読み取りと編集](examples/read-and-edit.mjs) · [ブラウザの Blob](examples/browser-blob.mjs) · [TSV の検証](examples/tsv-validate.mjs)。チェックアウトした場合は先に `npm ci`（ビルド込み）を実行してから `node examples/read-and-edit.mjs` を、npm でインストールしたプロジェクトでは代わりに `node node_modules/lazy-csv/examples/read-and-edit.mjs` を実行してください。
+[読み取りと編集](examples/read-and-edit.mjs) · [ブラウザの Blob](examples/browser-blob.mjs) · [読み取り専用の Blob](examples/read-only.mjs) · [TSV の検証](examples/tsv-validate.mjs)
 
-### Node.js
+4 つの例はすべて Node.js で実行できます。読み取り専用の例を試すには、環境に合ったコマンドを使います。
 
-以下の例では、`large.csv` の先頭に見出し `city,value`、次の行に `Tokyo,1` があるとします。見出しも含めて 0 行目から数えます。
+- 作業コピーでは `npm run build` の後に `node examples/read-only.mjs` を実行します。初回は `npm ci` で依存関係の導入とビルドができます。
+- パッケージを導入済みのプロジェクトでは `node node_modules/lazy-csv/examples/read-only.mjs` を実行します。
+
+以下のコード例はそれぞれ別の `.mjs` ファイルで試せます。ファイルを扱う例はカレントディレクトリにサンプルを作成し、同名のファイルがあると失敗します。空のディレクトリで実行してください。行番号は見出しも含めて 0 から数えます。
+
+## Node.js
 
 ```js
+import { writeFile } from 'node:fs/promises'
 import { readRow, readRows } from 'lazy-csv'
 
-const city = await readRow('large.csv', 1)       // ['Tokyo', '1']
-const rows = await readRows('large.csv', [0, 1])
+await writeFile('cities.csv', 'city,value\nTokyo,1\n', { flag: 'wx' })
+console.log(await readRow('cities.csv', 1))        // ['Tokyo', '1']
+console.log(await readRows('cities.csv', [0, 1]))  // [['city', 'value'], ['Tokyo', '1']]
 ```
 
 1 行なら `readRow`、複数行なら `readRows` を使います。どちらも第 3 引数に `FileOptions` を指定でき、エラー時もテーブルを閉じます。`readRows` は索引を共有し、重複を含めて指定順に返します。行番号の配列は呼び出し時にコピーします。Node.js のファイル設定もファイルを開く前に確定します。範囲外の行があれば呼び出し全体が RangeError で失敗します。
 
-区切り文字はファイル名や内容からは判定しません。TSV では明示的に指定し、列数を確認してください。指定を忘れると各行が 1 セルとして読まれ、厳密検証も通ってしまうことがあります。 互換性のため未知の設定キーは無視されます。ヘッダーが 1 列なら、`delimiter` を `delimeter` と書いていないか確認してください。TypeScript では設定のオブジェクトリテラルに `satisfies Options` を付けると誤記を検出できます。
+区切り文字はファイル名や内容からは判定しません。TSV では明示的に指定し、列数を確認してください。指定を忘れると各行が 1 セルとして読まれ、厳密検証も通ってしまうことがあります。互換性のため未知の設定キーは無視されます。ヘッダーが 1 列なら、`delimiter` を `delimeter` と書いていないか確認してください。TypeScript では設定のオブジェクトリテラルに `satisfies Options` を付けると誤記を検出できます。
 
 ```js
+import { writeFile } from 'node:fs/promises'
 import { readRow } from 'lazy-csv'
 
-const header = await readRow('large.tsv', 0, { delimiter: '\t' })
+await writeFile('cities.tsv', 'city\tvalue\nTokyo\t1\n', { flag: 'wx' })
+const header = await readRow('cities.tsv', 0, { delimiter: '\t' })
 if (header.length !== 2) throw new Error('expected 2 columns; check the delimiter')
+console.log(header)  // ['city', 'value']
 ```
 
 編集や繰り返しの取得には `withCsv` を使います。
 
 ```js
+import { writeFile } from 'node:fs/promises'
 import { withCsv } from 'lazy-csv'
 
-await withCsv('large.csv', async table => {
+await writeFile('input.csv', 'city,value\nTokyo,1\n', { flag: 'wx' })
+await withCsv('input.csv', async table => {
   await table.replaceRowAt(1, ['Tokyo', '2'])
   await table.insertBeforeAt(1, ['Osaka', '3'])
   table.appendRow(['Kyoto', '7'])
@@ -57,40 +69,53 @@ await withCsv('large.csv', async table => {
 
 `withCsv(path, fn, options?)` はコールバックの結果を返し、例外時もテーブルを閉じます。読み書きはコールバック内で await してください。手動管理には `openCsv` を使います。
 
+`fn` と `close()` の片方だけが失敗すると、`await withCsv(...)` で元の例外がそのまま発生します。両方が失敗すると `AggregateError` が発生し、`errors[0]` と `cause` にコールバックの例外、`errors[1]` に `close()` の例外が入ります。
+
 `save(path)` は保存先が既に存在すると失敗します。入力ファイルを含む既存ファイルを置き換えるには `await table.save(path, { overwrite: true })` を使います。元のメタデータは引き継がれません。詳細は[保存とファイルオプション](#保存とファイルオプション)を参照してください。
 
 ## ブラウザ
 
-`lazy-csv/browser` の `readRow` と `readRows` にはパスの代わりに File または Blob を渡します。行番号による編集も同じです。パス指定、`withCsv`、`save` は Node 専用です。
-
-読み取り専用なら `lazy-csv/read` から `openBlob` をインポートすると、編集・ストリーム出力の実装を読み込まずに済みます。`getRow`、`rows`、`validate`、`stats`、`close` が使えます。独自の入力には同じ入口の `new ReadTable(source, options)` を使います。 同じ入口の `readRow` と `readRows` はブラウザ入口と同じ引数を取り、失敗時も自動でテーブルを閉じます。
-
-`lazy-csv/browser` を解決できるバンドラーを使います。`openBlob` は File または Blob を受け取る同期関数です。出力先の `destination` は `WritableStream<Uint8Array>` です。
+`lazy-csv/browser` と `lazy-csv/read` を解決できるバンドラーまたはインポートマップを使います。どちらも `readRow`、`readRows`、`openBlob` に File または Blob を渡せます。編集する場合は `lazy-csv/browser` を使います。この入口の `openBlob` は編集可能なテーブルを同期的に返します。パス指定、`withCsv`、`save` は Node.js 専用です。
 
 ```js
 import { openBlob } from 'lazy-csv/browser'
 
-export async function edit(file, destination) {
-  const table = openBlob(file)
-  try {
-    table.appendRow(['Kyoto', '7'])
-    await table.stream().pipeTo(destination)
-  } finally {
-    await table.close()
-  }
+const blob = new Blob(['city,value\nTokyo,1\n'])
+const table = openBlob(blob)
+try {
+  await table.replaceRowAt(1, ['Tokyo', '2'])
+  table.appendRow(['Kyoto', '7'])
+  console.log(await new Response(table.stream()).text())
+} finally {
+  await table.close()
 }
 ```
 
-`BlobSource` は要求された範囲だけを slice します。`new LazyTable(new BlobSource(file), options)` も使えます。出力は読み手の要求に応じて進みます。中断する場合は reader を cancel してください。
+`text()` は出力全体をメモリに読み込みます。大きなファイルでは出力先の `WritableStream<Uint8Array>` を指定して `await table.stream().pipeTo(destination)` を使います。出力は読み手の要求に応じて進みます。中断する場合は reader を cancel してください。`BlobSource` は要求された範囲だけを slice します。`new LazyTable(new BlobSource(file), options)` も使えます。
+
+## 読み取り専用
+
+ブラウザでも Node.js でも、`lazy-csv/read` なら編集・ストリーム出力の実装を読み込まずに File や Blob を読めます。次の 2 つの関数は失敗時も自動でテーブルを閉じます。`readRows` は重複を含めて指定順に返します。
+
+```js
+import { readRow, readRows } from 'lazy-csv/read'
+
+const blob = new Blob(['city,value\nTokyo,1\nOsaka,2\n'])
+console.log(await readRow(blob, 0))           // ['city', 'value']
+console.log(await readRows(blob, [2, 1, 2]))  // [['Osaka', '2'], ['Tokyo', '1'], ['Osaka', '2']]
+```
+
+索引を再利用するには `openBlob` でテーブルを開き、`finally` で閉じます。`getRow`、`rows`、`validate`、`stats` が使えます。独自の入力には同じ入口の `new ReadTable(source, options)` を使います。
 
 ## 見出しの後の最大 100 行を検索する
 
 元の 1 行を 8 MiB までに制限し、最初の Tokyo で検索を止めます。どの入口からも、例外クラス `RowTooLargeError`、`CsvSyntaxError` と型 `Options`、`Source`、`RowId`、`Row`、`RowRange`、`CsvErrorCode` を使えます。Node 用入口では型 `ByteReadable` も使えます。
 
 ```js
-import { openCsv, RowTooLargeError } from 'lazy-csv'
+import { openBlob, RowTooLargeError } from 'lazy-csv/read'
 
-const table = await openCsv('large.csv', { maxRowBytes: 8 * 1024 * 1024 })
+const blob = new Blob(['city,value\nOsaka,2\nTokyo,1\n'])
+const table = openBlob(blob, { maxRowBytes: 8 * 1024 * 1024 })
 try {
   for await (const { id, cells } of table.rows({ start: 1, end: 101 })) {
     if (cells[0] === 'Tokyo') {
@@ -124,6 +149,19 @@ try {
 Node 専用の `save(path)` は呼び出し時点の内容を新規ファイルに保存し、テーブルは閉じません。`close()` は開始済みの保存が終わるまで待ちます。保存ごとのエラーを受け取るには各保存を await してください。出力先と同じディレクトリで一時ファイルを書き終えてからハードリンクで公開します。既定ではハードリンクが必要で、既存パスへの保存は失敗します。
 
 入力を含む既存ファイルを置き換えるには `await table.save(path, { overwrite: true })` を使います。書き込み後に rename で原子的に置き換えます。同じテーブルで処理中の読み込みも、その後の読み込みも、元のバイト列にテーブルの編集内容を反映します。Windows で入力を置き換える場合、保存先と同じディレクトリに元ファイルのコピーを作るための追加容量が必要です。rename が失敗した場合も、テーブルは `close()` でコピーを削除するまでそのコピーを参照します。他のハンドルが開いていると置き換えに失敗することがあります。上書きに失敗しても保存先の内容は変わりません。保存結果を読むには開き直してください。シンボリックリンクはリンク自体を置き換えます。元のメタデータは引き継がず、POSIX ではモード 0600 に umask を適用します。強制終了や後片付けの失敗で一時ディレクトリが残ることがあります。後片付けの失敗は Node の警告として通知し、保存の成否には影響しません。
+
+**同じパスに並行して上書きすると、呼び出し順と完了順が異なることがあります。** ファイルの内容は最後に成功した rename で決まります。先に呼び出した `save()` が最後に置き換えると、古い内容が残ります。編集順に保存するには、各 `save()` を `await` してから次の保存を開始してください。
+
+```js
+import { withCsv } from 'lazy-csv'
+
+await withCsv('large.csv', async table => {
+  await table.replaceRowAt(1, ['Tokyo', '2'])
+  await table.save('edited.csv', { overwrite: true })
+  await table.replaceRowAt(1, ['Tokyo', '3'])
+  await table.save('edited.csv', { overwrite: true })
+})
+```
 
 `await using` 対応の Node では、`await using table = await openCsv(path)` と書くとスコープを抜ける際に `close()` が呼ばれます。ストリームはその前に終了またはキャンセルしてください。
 

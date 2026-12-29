@@ -1,8 +1,6 @@
 // Read single rows, then edit by row number and save.
-// From a checkout, run `npm ci` first, then:
-//   node examples/read-and-edit.mjs
-// In a project that installed the package:
-//   node node_modules/lazy-csv/examples/read-and-edit.mjs
+// Run after building: node examples/read-and-edit.mjs
+// Or after installing: node node_modules/lazy-csv/examples/read-and-edit.mjs
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
