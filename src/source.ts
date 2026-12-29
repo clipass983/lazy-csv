@@ -16,10 +16,10 @@ export interface Source {
   close?(): Promise<void>
 }
 
-// The intrinsic accepts foreign views and rejects spoofed toStringTag values.
-const arrayKind = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag
-)!.get!
+// Use the same intrinsic length as set(), including for foreign or subclassed views.
+const typedArray = Object.getPrototypeOf(Uint8Array.prototype)
+const arrayKind = Object.getOwnPropertyDescriptor(typedArray, Symbol.toStringTag)!.get!
+const arrayLength = Object.getOwnPropertyDescriptor(typedArray, 'length')!.get!
 
 export class Reader {
   bytesRead = 0
@@ -144,11 +144,12 @@ export class Reader {
       const part = await this.source.read(base + n, length - n)
       this.reads++
       this.checkSize()
-      if (arrayKind.call(part) !== 'Uint8Array' || !part.length || part.length > length - n) throw Error('Invalid source read')
+      const count = arrayKind.call(part) === 'Uint8Array' && arrayLength.call(part)
+      if (!count || count > length - n) throw Error('Invalid source read')
       data.set(part, n)
-      this.bytesRead += part.length
+      this.bytesRead += count
       signal?.throwIfAborted()
-      n += part.length
+      n += count
     }
     return data
   }

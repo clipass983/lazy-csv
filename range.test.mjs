@@ -21,6 +21,64 @@ test('accept actual Uint8Array from other realms but reject other views and spoo
   }
 })
 
+test('short reads advance by the actual Uint8Array length even with a shadowed length', async () => {
+  const bytes = Buffer.from('a\nb\n')
+  for (const stall of [false, true]) {
+    const offsets = []
+    const t = new LazyTable({ size: bytes.length, async read(p) {
+      assert.ok(offsets.length < bytes.length, 'short read did not advance')
+      offsets.push(p)
+      let calls = 0
+      return Object.defineProperty(bytes.subarray(p, p + 1), 'length', {
+        get() { return stall ? Number(++calls < 4) : 2 }
+      })
+    } })
+    assert.deepEqual((await t.getRow(0)).cells, ['a'])
+    assert.deepEqual(offsets, [0, 1, 2, 3])
+    assert.equal(t.stats().bytesRead, bytes.length)
+    assert.deepEqual(await buffer(t.stream()), bytes)
+    await t.close()
+  }
+})
+
+test('shadowed length cannot hide empty or oversized source responses on retry', async () => {
+  const parts = [new Uint8Array(0), new Uint8Array(3), Buffer.from('x\n')]
+  const t = new LazyTable({ size: 2, async read() {
+    return Object.defineProperty(parts.shift(), 'length', { value: 2 })
+  } })
+  await assert.rejects(t.getRow(0), /Invalid source read/)
+  await assert.rejects(t.getRow(0), /Invalid source read/)
+  assert.equal(t.stats().indexedBytes, 0)
+  assert.deepEqual((await t.getRow(0)).cells, ['x'])
+  await t.close()
+})
+
+test('a 4 GiB block cannot wrap the word scan and skip the first newline', async () => {
+  // Model just the first checkpoint interval. A correct scan stops at byte 2.
+  const size = 2 ** 32 + 1
+  const prefix = new Uint8Array(65537).fill(97)
+  prefix[1] = prefix[65536] = 10
+  Object.defineProperty(prefix, 'length', { value: size })
+  const reader = { async hasBom() { return false }, async at() { return prefix } }
+  const locator = new Locator(reader, size, 17 * 65536, 0, new Dialect())
+  assert.deepEqual(await locator.find(0), { index: 0, start: 0, end: 2 })
+})
+
+test('wide edits preserve every empty cell, including trailing cells and an empty last row', async () => {
+  const t = table('x\r\n', { strict: true, delimiter: '\t', maxRowBytes: 3 })
+  const cells = Array(50000).fill('')
+  cells[25000] = '猫\t"'
+  t.replaceRow((await t.getRow(0)).id, cells)
+  t.appendRow([''])
+  const expected = '""\t'.repeat(25000) + '"猫\t"""' + '\t""'.repeat(24999) + '\r\n""\r\n'
+  const output = await buffer(t.stream())
+  assert.deepEqual(output, Buffer.from(expected))
+  const copy = table(output, { strict: true, delimiter: '\t' })
+  assert.deepEqual((await copy.getRow(0)).cells, cells)
+  assert.deepEqual((await copy.getRow(1)).cells, [''])
+  await Promise.all([t.close(), copy.close()])
+})
+
 test('source row limit protects allocation and supplies an editable original ID',async()=>{
   const {RowTooLargeError}=await import('lazy-csv')
   const huge='\uFEFF"'+('猫\n'.repeat(300000))+'"\r\n'

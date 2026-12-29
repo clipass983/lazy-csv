@@ -242,7 +242,7 @@ try {
 
 Defaults are `indexBudgetBytes = 8388608`, `cacheBytes = 65536`, `recentRows = 0`.
 
-Use nonnegative safe integers for sizes and counts. Keep `cacheBytes` positive. A smaller index can mean more rescanning between checkpoints.
+Use nonnegative safe integers for sizes and counts. Keep `cacheBytes` positive. If it covers the whole input, even the first row lookup can read the entire file before checking `maxRowBytes`. A smaller index can mean more rescanning between checkpoints.
 
 If you keep returning to the same row, try `const table = await openCsv(path, { recentRows: 1 })`. On a Blob of 10,000 rows (9 ASCII characters plus LF, 10 bytes each), we called `getRow(9999)` once, then repeated it 100 times. With other defaults unchanged, the increase in `stats().parsedBytes` over those repeats fell from 3,200 bytes to 0. This measures rescanning, not I/O or elapsed time. Each slot reserves 24 bytes of the index budget, so the default of 0 leaves more room for checkpoints. It won't help the first lookup or a single forward pass.
 
@@ -250,7 +250,7 @@ If you keep returning to the same row, try `const table = await openCsv(path, { 
 - `cacheBytes` sets the input block size. The cache holds up to 16 blocks totaling at most 1 MiB or one larger block. Below 4 KiB it holds one block. On cache misses, reads use blocks of at most 4 KiB when rescanning indexed data with a stride of at most 2 KiB or decoding a source row of at most 4 KiB.
 - For `cacheBytes` from 4 KiB to below 1 MiB, `validate()` can use an extra block of up to 1 MiB. After successful validation, it keeps this block for reuse only in default mode with input of at most 1 MiB.
 - Individual rows, edit history retained for output, snapshots and temporary buffers need additional memory. An AVL tree tracks structural edits. Replacement looks up inserted and appended rows directly by ID. Each group stores added rows in blocks of up to 256. Interior insertions and deletions move rows locally and update subsequent block offsets. A single huge row can exceed array or string limits. No persistent index or concurrent input changes.
-- For custom input pass a `Source` and optional `Options` to `new LazyTable(source, options)` or `new ReadTable(source, options)`. Keep the source immutable. Reads reject detected changes to `size`. Supply a nonnegative safe integer `size` in bytes, an async `read(offset, length)` returning a `Uint8Array` and optionally an async `close()`. Short reads are retried. Empty responses before EOF or responses longer than `length` are errors. Concurrent use requires independent positional reads.
+- For custom input pass a `Source` and optional `Options` to `new LazyTable(source, options)` or `new ReadTable(source, options)`. Keep the source immutable. Reads reject detected changes to `size`. Supply a nonnegative safe integer `size` in bytes, an async `read(offset, length)` returning a `Uint8Array` and optionally an async `close()`. Short reads advance by the view’s actual byte length and retry. Empty responses before EOF or responses longer than `length` are errors. Concurrent use requires independent positional reads.
 
 ### Reading `table.stats()`
 

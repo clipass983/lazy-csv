@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Add a seeded test that compares repeated row edits against an array model, including deleted IDs, stream snapshots and reopened saves with mixed line endings, empty cells and a BOM.
+- Fix missed newlines in blocks ≥4 GiB and gaps or infinite retries when a custom `Source` overrides `Uint8Array.length`.
+- Faster empty-cell output. Streaming four appended rows of 50,000 empty cells each fell from 59.7 ms (50–82) to 13.4 ms (12–23), medians and ranges over 19 runs on Node.js 24.22.1.
 - All three entries reject extra arguments to `readRow` and `readRows` with `TypeError`. Pass `{ signal }` in the third argument. Unknown option keys are still ignored.
 - `rows` checks for cancellation even on empty ranges. Invalid string positions are quoted in `getRow` and `rows` errors.
 - Both READMEs show how to include the row kind in `Map` keys and preserve output bytes when `Response.text()` strips a BOM. Row IDs and stream bytes are unchanged.

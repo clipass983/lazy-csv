@@ -2,7 +2,8 @@ import { CsvSyntaxError, BareTwo, QuotedTwo, Dialect, Bare, Quoted, Field, Recor
 import { Reader } from './source.js'
 
 function wordView(data: Uint8Array) {
-  return data.length >= 4096 && !(data.byteOffset & 3)
+  // Both the view length and the scan cursor use unsigned 32-bit shifts.
+  return data.length >= 4096 && data.length < 2 ** 32 && !(data.byteOffset & 3)
     ? new Uint32Array(data.buffer, data.byteOffset, data.length >>> 2) : undefined
 }
 

@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { buffer } from 'node:stream/consumers'
-import { LazyTable } from 'lazy-csv'
+import { LazyTable, withCsv } from 'lazy-csv'
 
 function random(seed) {
   return n => {
@@ -296,6 +299,77 @@ test('1000 edit histories preserve visible IDs, cells and serialized rows', asyn
     assert.deepEqual(await Array.fromAsync(saved.rows(), r => r.cells), model.map(r => r.cells), String(run))
     await saved.close()
     await table.close()
+  }
+})
+
+test('repeated edits by ID match a flat array, stream bytes and reopened saves', async t => {
+  const pick = random(0x5eb138c9)
+  const dir = await mkdtemp(join(tmpdir(), 'csv-edits-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  // Keep expected spellings independent of the writer, including untouched bare empties.
+  const edits = [
+    { cells: [''], raw: '""' },
+    { cells: ['a,b', ''], raw: '"a,b",""' },
+    { cells: ['"x"', '京\r\n北'], raw: '"""x""","京\r\n北"' },
+    { cells: ['\uFEFF', 'z'], raw: '"\uFEFF",z' }
+  ]
+  for (let run = 0; run < 48; run++) {
+    const bom = run % 2 ? '\uFEFF' : ''
+    const final = ['', '\n', '\r\n'][run % 3]
+    const model = [
+      { cells: ['first', ''], raw: '"first",', end: '\r\n' },
+      { cells: ['\uFEFFx', 'q"\nz'], raw: '\uFEFFx,"q""\nz"', end: '\n' },
+      { cells: [''], raw: '', end: '\r\n' },
+      { cells: ['last'], raw: 'last', end: final }
+    ]
+    function bytes() {
+      // Tail rows share the file's final ending. Only the last may lack a separator.
+      const body = model.map(({ raw, end }, i) =>
+        raw + ((end ?? final) || (i + 1 < model.length ? '\n' : ''))).join('')
+      const prefix = bom || (body.startsWith('\uFEFF') ? '\uFEFF' : '')
+      return Buffer.from(prefix + body)
+    }
+    const table = memory(bytes(), { strict: !!(run & 4), cacheBytes: 1 + pick(7) })
+    try {
+      for (const [i, row] of model.entries()) row.id = (await table.getRow(i)).id
+      for (let round = 0; round < 8; round++) {
+        const label = 'run ' + run + ', round ' + round
+        const i = pick(model.length)
+        const target = model[i]
+        const alias = (await table.getRow(i)).id
+        assert.deepEqual(alias, target.id, label)
+        for (const id of [target.id, alias]) {
+          const edit = edits[pick(edits.length)]
+          table.replaceRow(id, edit.cells)
+          Object.assign(target, edit)
+          assert.deepEqual((await table.getRow(i)).cells, edit.cells, label)
+        }
+        const edit = edits[pick(edits.length)]
+        if (pick(2)) {
+          const id = table.insertBefore(target.id, edit.cells)
+          const end = target.end === '' ? '\n' : target.end
+          model.splice(i, 0, { id, end, ...edit })
+        } else {
+          model.push({ id: table.appendRow(edit.cells), ...edit })
+        }
+        const expected = bytes(), snapshot = table.stream()
+        const removed = pick(3) ? target : model[pick(model.length)]
+        const id = removed === target ? alias : removed.id
+        table.deleteRow(id)
+        model.splice(model.indexOf(removed), 1)
+        assert.throws(() => table.replaceRow(removed.id, edit.cells), /deleted/i, label)
+        assert.throws(() => table.insertBefore(id, edit.cells), /deleted/i, label)
+        assert.throws(() => table.deleteRow(removed.id), /deleted/i, label)
+        assert.deepEqual(await buffer(snapshot), expected, label)
+        assert.deepEqual(await Array.fromAsync(table.rows()), model.map(({ id, cells }) => ({ id, cells })), label)
+        assert.deepEqual(await buffer(table.stream()), bytes(), label)
+      }
+      const file = join(dir, run + '.csv')
+      await table.save(file)
+      assert.deepEqual(await readFile(file), bytes(), 'save ' + run)
+      const saved = await withCsv(file, csv => Array.fromAsync(csv.rows(), r => r.cells), { strict: true })
+      assert.deepEqual(saved, model.map(r => r.cells), 'reopen ' + run)
+    } finally { await table.close() }
   }
 })
 
