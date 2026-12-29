@@ -41,7 +41,7 @@ Row positions are nonnegative safe integers, starting at 0 and counting the head
 
 - `await readRow(input, n, options?)` returns the cells of one row as `string[]`.
 - `await readRows(input, positions, options?)` returns `string[][]`. It copies the positions array (`readonly number[]`) at call time, shares one index and preserves order and duplicates. Passing a non-array raises `TypeError`.
-- Both helpers close their table even on error. Invalid or missing positions reject the whole call with `RangeError`.
+- Both helpers accept an optional `signal` in the third argument and close their table even on error. Invalid or missing positions reject the whole call with `RangeError`.
 
 Pass options as an object. For example, a bare tab string in place of `{ delimiter: '\t' }` raises `TypeError`. The `strict`, `checkFileChanges` and `overwrite` flags must be booleans when supplied.
 
@@ -56,7 +56,7 @@ console.log(await readRow('cities.csv', 1))        // ['Tokyo', '1']
 console.log(await readRows('cities.csv', [0, 1]))  // [['city', 'value'], ['Tokyo', '1']]
 ```
 
-`readRow` and `readRows` take `FileOptions` as a third argument. `openCsv`, `withCsv` and both helpers capture these options before opening the file.
+`readRow` and `readRows` take `FileOptions` plus an optional `signal` as a third argument. `openCsv`, `withCsv` and both helpers capture their options before opening the file.
 
 The delimiter is never detected from the filename or content. For TSV, pass it explicitly and check the column count. Otherwise, lines can read as a single cell and even strict validation can pass. Unknown keys such as `delimeter` are ignored at runtime. To catch typos in TypeScript, check the options literal with `satisfies FileOptions` for Node.js paths or `satisfies Options` for Blobs and custom sources.
 
@@ -87,7 +87,7 @@ await withCsv('input.csv', async table => {
 
 Await each `replaceRowAt(n, cells)`, `insertBeforeAt(n, cells)` or `deleteRowAt(n)` in order. Each calls `getRow(n)` at the current position, so a missing target rejects with `RangeError`. `replaceRowAt` and `insertBeforeAt` copy `cells` when called, before looking up the row. `insertBeforeAt` resolves to the new `RowId`. After the insert, Tokyo is at position 2. To keep targeting the same row across shifts, pass its ID from `getRow` to `replaceRow`, `insertBefore` or `deleteRow`.
 
-`await withCsv(path, fn, options?)` returns the callback result and closes the table even if `fn` throws. Await all I/O inside `fn`. With `await openCsv(path, options?)`, call `await table.close()` yourself in `finally`.
+`await withCsv(path, fn, options?)` returns the callback result and closes the table even if `fn` throws. The callback must be the second argument. Passing the options there raises `TypeError`. Await all I/O inside `fn`. With `await openCsv(path, options?)`, call `await table.close()` yourself in `finally`.
 
 If either `fn` or `close()` fails on its own, `withCsv` rejects with the original error. If both fail, it rejects with an `AggregateError`. Its `errors[0]` and `cause` hold the callback error, and `errors[1]` holds the close error.
 
@@ -95,7 +95,7 @@ If either `fn` or `close()` fails on its own, `withCsv` rejects with the origina
 
 ## Browser
 
-Use a bundler or import map that resolves `lazy-csv/browser` and `lazy-csv/read`. Both accept a File or Blob and optional `Options` in `readRow`, `readRows` and `openBlob`. Both versions of `openBlob` return immediately without reading bytes. For edits, use `lazy-csv/browser`. File paths, `withCsv` and `save` are Node-only.
+Use a bundler or import map that resolves `lazy-csv/browser` and `lazy-csv/read`. On both entries, `readRow`, `readRows` and `openBlob` require a File or Blob and accept optional `Options`. A path string raises `TypeError`. For paths, `withCsv` or `save`, use `lazy-csv` on Node.js. Both versions of `openBlob` return immediately without reading bytes. For edits, use `lazy-csv/browser`.
 
 ```js
 import { openBlob } from 'lazy-csv/browser'
@@ -155,15 +155,20 @@ try {
 - Iteration starts on the first pull. Replacements are allowed between pulls. Insert, append or delete invalidates the iterator and the next attempt to fetch a row throws. Restart with the desired positions. Use `break` to stop early.
 - `maxRowBytes` defaults to `Number.MAX_SAFE_INTEGER`. Before allocating a whole original row for decoding, `getRow` and `rows` compare its byte length (including the file BOM on row 0 and any LF or CRLF) against the limit. A larger row raises `RowTooLargeError` (a `RangeError` with `id`, `bytes` and `limit`), ending that iteration. Later rows remain accessible. Only the same open editable table can use the error's `id` to replace or delete the row. One-shot helpers and positional edits also use `getRow` and can hit this limit. It does not cover edited cells, cache blocks, output or total memory.
 
+To distinguish a row that exceeds `maxRowBytes` from an out-of-range position, check `error instanceof RowTooLargeError` **before** `error instanceof RangeError`. Both checks succeed for an oversized row. An invalid or missing position raises a plain `RangeError`.
+
 ## Cancellation
 
-Pass an `AbortSignal` as `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. These methods reject malformed options (such as `null` or an array), invalid signals and a bare signal in or immediately after the options slot with `TypeError`. `rows` also rejects a numeric second argument, even in `rows({}, end)`. It checks arguments on the first pull. The one-shot helpers `readRow` and `readRows` have no cancellation option.
+On all three entries, pass an `AbortSignal` in the third argument of `readRow(input, n, { signal })` or `readRows(input, positions, { signal })`. The signal applies to the whole request. An aborted `readRows` rejects without returning partial results.
+
+On an open table, use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. These methods reject malformed options (such as `null` or an array), invalid signals and a bare signal in or immediately after the options slot with `TypeError`. `rows` also rejects a numeric second argument, even in `rows({}, end)`. It checks arguments on the first pull.
 
 When an abort is observed, the operation rejects with `signal.reason`. Checks happen when queued work starts and between reads or rows. Aborting cannot skip the queue or interrupt a pending read or synchronous parsing. Retry with a fresh signal or omit it. Confirmed row boundaries in the index survive cancellation. An unfinished long record may need another scan.
 
 ## Rows and output
 
-- `await table.getRow(n)` returns a `Row` with `{ id, cells }` at the current position after edits. Invalid or missing positions reject with `RangeError`. Changing the returned `string[]` does not edit the table.
+- `await table.getRow(n)` returns a `Row` with `{ id, cells }` at the current position after edits. Invalid or missing positions reject with `RangeError`.
+- **Changing `cells` directly does not edit the table.** After `const { id, cells } = await table.getRow(n)`, an assignment such as `cells[0] = 'Tokyo'` changes only your copy. On an editable table, call `table.replaceRow(id, cells)` to apply the change.
 - Keep the branded `RowId` object for edits on the same table. Use `"added" in id` to distinguish added rows (`id.added`, a serial number) from originals (`id.index`, the original row number, and `[id.start, id.end)`, the original byte range). Compare `id.start` or `id.added` within one table. Separate lookups may issue different objects for the same row. Copies, IDs from other tables and deleted IDs are rejected.
 - On either `LazyTable`, `replaceRow(id, cells)`, `deleteRow(id)`, `insertBefore(id, cells)` and `appendRow(cells)` are synchronous. Inserts and appends return a `RowId`. Cell arrays must contain one or more strings. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.

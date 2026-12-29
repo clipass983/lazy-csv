@@ -2,7 +2,7 @@ import { dirname, isAbsolute, sep } from 'node:path'
 import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { TableCore } from './editable.js'
-import { checkOptions, copyPositions, collectRows, type Options } from './core.js'
+import { checkOptions, rowRequest, type Options, type ReadOptions } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
@@ -146,7 +146,7 @@ export class LazyTable extends TableCore {
  */
 export async function openCsv(path: string, options?: FileOptions) {
   if (options !== undefined) {
-    checkOptions(options, "for TSV pass { delimiter: '\\t' }")
+    checkOptions(options)
     const { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes, checkFileChanges } = options
     options = { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes, checkFileChanges }
     if (checkFileChanges !== undefined && typeof checkFileChanges !== 'boolean')
@@ -243,6 +243,7 @@ export async function openCsv(path: string, options?: FileOptions) {
  * A single failure passes through unchanged.
  */
 export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Promise<T>, options?: FileOptions) {
+  if (typeof run !== 'function') throw TypeError('Callback must be second in withCsv(path, callback, options?)')
   const table = await openCsv(path, options)
   let result
   try {
@@ -264,18 +265,18 @@ export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Pr
  * captures file options before opening. Preserves order and duplicates.
  * Positions are zero-based and include the header. An invalid or missing
  * position rejects the whole call with `RangeError`. Passing a non-array
- * rejects with `TypeError`. Closes the table even on failure.
+ * rejects with `TypeError`. Pass `{ signal }` to cancel the whole request.
+ * Closes the table even on failure.
  */
-export async function readRows(path: string, positions: readonly number[], options?: FileOptions) {
-  const request = copyPositions(positions)
-  return withCsv(path, table => collectRows(table, request), options)
+export async function readRows(path: string, positions: readonly number[], options?: ReadOptions<FileOptions>) {
+  return withCsv(path, rowRequest(positions, options), options)
 }
 
 /**
  * Read one row's cells from a file and close the table even on failure.
  * Positions are zero-based and include the header. Invalid or missing
- * positions reject with `RangeError`.
+ * positions reject with `RangeError`. Pass `{ signal }` to cancel the read.
  */
-export async function readRow(path: string, n: number, options?: FileOptions) {
+export async function readRow(path: string, n: number, options?: ReadOptions<FileOptions>) {
   return (await readRows(path, [n], options))[0]
 }

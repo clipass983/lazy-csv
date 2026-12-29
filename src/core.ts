@@ -49,6 +49,9 @@ export interface Options {
   maxRowBytes?: number
 }
 
+/** One-shot reads also accept a signal for the whole request. */
+export type ReadOptions<T = Options> = T & { signal?: AbortSignal }
+
 /** One row: its stable ID and decoded cells. */
 export interface Row {
   /** On an editable table, pass the original ID object back for edits. */
@@ -93,17 +96,21 @@ function isSignal(value: unknown): value is AbortSignal {
  * string, array or AbortSignal cannot silently select the defaults.
  * Unknown keys are allowed.
  */
-export function checkOptions(value: unknown, hint: string, label = 'options'): void {
+export function checkOptions(value: unknown, hint = "for TSV pass { delimiter: '\\t' }", label = 'options'): void {
   if (!value || typeof value !== 'object' || Array.isArray(value) || isSignal(value))
     throw TypeError(`Expected ${label} object; ${hint}`)
 }
 
-function readSignal(options: { signal?: AbortSignal }, extra: unknown, hint = 'pass { signal }') {
+function readSignal(options: { signal?: AbortSignal }, extra?: unknown, hint = 'pass { signal }') {
   checkOptions(options, hint)
   if (isSignal(extra)) throw TypeError(hint)
   const { signal } = options
   if (signal !== undefined && !isSignal(signal)) throw TypeError('Expected signal to be an AbortSignal')
   return signal
+}
+
+function validIndex(n: number, min = 0) {
+  return Number.isSafeInteger(n) && n >= min
 }
 
 // String() accepts Symbols; a template literal does not. Never let
@@ -135,14 +142,14 @@ export class ReadTable {
   private queue = Promise.resolve()
 
   constructor(source: Source, options: Options = {}) {
-    checkOptions(options, "for TSV pass { delimiter: '\\t' }")
+    checkOptions(options)
     const {
       indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0,
       maxRowBytes = Number.MAX_SAFE_INTEGER, delimiter, strict
     } = options
     const size = source.size
     for (const [name, n] of Object.entries({ 'source.size': size, indexBudgetBytes, cacheBytes, recentRows, maxRowBytes }))
-      if (!Number.isSafeInteger(n) || n < 0) throw RangeError(name + " must be a nonnegative safe integer")
+      if (!validIndex(n)) throw RangeError(name + " must be a nonnegative safe integer")
     if (!cacheBytes) throw RangeError('cacheBytes must be positive')
     this.dialect = new Dialect(delimiter, strict)
     this.maxRowBytes = maxRowBytes
@@ -175,7 +182,7 @@ export class ReadTable {
     const signal = readSignal(options, arguments[2])
     const row = await this.lookup(n, signal)
     signal?.throwIfAborted()
-    if (!row) throw RangeError(`Row ${describe(n)} is out of range (positions are zero-based and include the header)`)
+    if (!row) throw RangeError(`Row ${n} is out of range (positions are zero-based and include the header)`)
     return row
   }
 
@@ -194,8 +201,7 @@ export class ReadTable {
     const signal = readSignal(options, arguments[1], hint)
     const { start = 0, end } = options
     this.check()
-    if (!Number.isSafeInteger(start) || start < 0 ||
-        (end !== undefined && (!Number.isSafeInteger(end) || end < start)))
+    if (!validIndex(start) || (end !== undefined && !validIndex(end, start)))
       throw RangeError(`Invalid row range (start=${describe(start)}, end=${describe(end)}): ` +
         'start and end must be nonnegative safe integers with start <= end ' +
         '(positions are zero-based and include the header)')
@@ -231,7 +237,7 @@ export class ReadTable {
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.closing) return Promise.reject(Error('Closed table'))
+    this.check()
     const task = this.queue.then(operation)
     this.queue = task.then(() => {}, () => {})
     return task
@@ -244,7 +250,7 @@ export class ReadTable {
   private lookup(n: number, signal?: AbortSignal): Promise<Row | undefined> {
     return this.enqueue(async () => {
       signal?.throwIfAborted()
-      if (!Number.isSafeInteger(n) || n < 0)
+      if (!validIndex(n))
         throw RangeError(`Invalid row ${describe(n)}: positions must be nonnegative safe integers, ` +
           'zero-based and including the header')
       // Edits can shift n during either await.
@@ -299,13 +305,16 @@ export class ReadTable {
 }
 
 
-export function copyPositions(positions: readonly number[]) {
-  if (!Array.isArray(positions)) throw TypeError('Expected positions to be an array of row numbers')
-  return [...positions]
-}
-
-export async function collectRows(table: ReadTable, positions: readonly number[]) {
-  const rows: string[][] = []
-  for (const n of positions) rows.push((await table.getRow(n)).cells)
-  return rows
+// Capture the request before Node opens the file. Keep the signal itself live.
+export function rowRequest(positions: readonly number[], options: ReadOptions = {}) {
+  if (!Array.isArray(positions)) throw TypeError('Expected positions to be an array')
+  const signal = readSignal(options)
+  signal?.throwIfAborted()
+  const request = [...positions]
+  return async (table: ReadTable) => {
+    const rows: string[][] = []
+    for (const n of request) rows.push((await table.getRow(n, { signal })).cells)
+    signal?.throwIfAborted()
+    return rows
+  }
 }

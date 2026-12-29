@@ -1,4 +1,4 @@
-import { copyPositions, collectRows, ReadTable, type Options } from './core.js'
+import { rowRequest, ReadTable, type Options, type ReadOptions } from './core.js'
 import { BlobSource } from './blob.js'
 export { ReadTable }
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
@@ -17,12 +17,13 @@ export function openBlob(blob: Blob, options?: Options): ReadTable {
  * array at call time and preserves order and duplicates. Positions are
  * zero-based and include the header. An invalid or missing position rejects
  * the whole call with `RangeError`. Passing a non-array rejects with
- * `TypeError`. Closes the table even on failure.
+ * `TypeError`. Pass `{ signal }` to cancel the whole request. Closes the
+ * table even on failure.
  */
-export async function readRows(blob: Blob, positions: readonly number[], options?: Options) {
+export async function readRows(blob: Blob, positions: readonly number[], options?: ReadOptions) {
   const table = openBlob(blob, options)
   try {
-    return await collectRows(table, copyPositions(positions))
+    return await rowRequest(positions, options)(table)
   } finally {
     await table.close()
   }
@@ -31,8 +32,8 @@ export async function readRows(blob: Blob, positions: readonly number[], options
 /**
  * Read one row's cells from a File or Blob and close the table even on
  * failure. Positions are zero-based and include the header. Invalid or
- * missing positions reject with `RangeError`.
+ * missing positions reject with `RangeError`. Pass `{ signal }` to cancel the read.
  */
-export async function readRow(blob: Blob, n: number, options?: Options) {
+export async function readRow(blob: Blob, n: number, options?: ReadOptions) {
   return (await readRows(blob, [n], options))[0]
 }

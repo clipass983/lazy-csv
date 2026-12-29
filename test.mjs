@@ -263,6 +263,25 @@ test('invalid cells and row IDs leave edits untouched', async () => {
   await t.close()
 })
 
+test('ID edits suggest their positional equivalents and cells need an explicit replacement', async t => {
+  const { openBlob } = await import('lazy-csv/browser')
+  for (const csv of [table('a\nb'), openBlob(new Blob(['a\nb']))]) {
+    t.after(() => csv.close())
+    for (const method of ['deleteRow', 'replaceRow', 'insertBefore']) {
+      for (const n of [0, 1]) {
+        assert.throws(() => csv[method](n, ['x']),
+          { name: 'TypeError', message: new RegExp(`row ID.*${method}At`, 'i') })
+      }
+    }
+    const { id, cells } = await csv.getRow(0)
+    cells[0] = 'edited'
+    assert.deepEqual(await Array.fromAsync(csv.rows({ limit: 1 }), row => row.cells), [['a'], ['b']])
+    csv.replaceRow(id, cells)
+    cells[0] = 'changed again'
+    assert.deepEqual((await csv.getRow(0)).cells, ['edited'])
+  }
+})
+
 test('invalid bounds, abort and repeated close', async () => {
   const t = table('a\nb\n', 1)
   for (const n of [-1, .1, NaN, Infinity, '1']) {
@@ -392,6 +411,12 @@ import { withCsv } from 'lazy-csv'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+
+test('withCsv diagnoses a misplaced or missing callback before opening the path', async () => {
+  const expected = { name: 'TypeError', message: /withCsv\(path, callback, options\?\)/ }
+  await assert.rejects(withCsv(import.meta.filename, { strict: true }, () => {}), expected)
+  await assert.rejects(withCsv('.'), expected)
+})
 
 test('withCsv forwards options, waits for save and closes on success and failure', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'csv-'))
@@ -709,6 +734,31 @@ test('checkFileChanges detects growth and same-size mtime changes on disk reads'
 })
 
 import { readRow, readRows } from 'lazy-csv'
+
+test('one-shot reads validate and capture the signal on all three entries', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'in'), data = 'a;b\nc;d'
+  await writeFile(path, data)
+  for (const entry of ['lazy-csv', 'lazy-csv/read', 'lazy-csv/browser']) {
+    const { readRow, readRows } = await import(entry)
+    const input = entry === 'lazy-csv' ? path : new Blob([data])
+    const signal = AbortSignal.abort()
+    await assert.rejects(readRow(input, 0, { signal }), { name: 'AbortError' })
+    for (const positions of [[0, 1], []]) {
+      await assert.rejects(readRows(input, positions, { signal }), error => error === signal.reason)
+      await assert.rejects(readRows(input, positions, { signal: {} }),
+        { name: 'TypeError', message: /AbortSignal/ })
+    }
+    const controller = new AbortController(), reason = { stop: true }
+    const options = { signal: controller.signal, delimiter: ';' }
+    assert.deepEqual(await readRow(input, 1, options), ['c', 'd'])
+    const pending = readRows(input, [1, 0], options)
+    options.signal = new AbortController().signal
+    controller.abort(reason)
+    await assert.rejects(pending, error => error === reason)
+  }
+})
 
 test('one-shot reads use file options and preserve order and duplicates', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'csv-'))

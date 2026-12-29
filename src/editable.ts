@@ -70,22 +70,28 @@ export class TableCore extends ReadTable {
     return this.commitInsertion((await this.getRow(n)).id, values)
   }
 
+  private checkId(id: RowId, method: string) {
+    this.check()
+    if (!id || typeof id !== 'object')
+      throw TypeError(`Expected row ID. Try ${method}At`)
+  }
+
   /** Replace the row with this ID, wherever it has shifted. Synchronous. */
   replaceRow<T extends readonly string[]>(id: RowId, cells: Cells<T>) {
+    this.checkId(id, 'replaceRow')
     this.commitReplacement(id, this.copy(cells))
   }
 
   /** Delete the row with this ID, wherever it has shifted. Synchronous. */
   deleteRow(id: RowId) {
-    this.check()
+    this.checkId(id, 'deleteRow')
     this.edits.change(id, null)
     this.revision++
   }
 
   /** Insert a row before the row with this ID. Returns the new row's ID. Synchronous. */
   insertBefore<T extends readonly string[]>(id: RowId, cells: Cells<T>): RowId {
-    this.check()
-    if (!id) throw TypeError('Expected row ID')
+    this.checkId(id, 'insertBefore')
     return this.commitInsertion(id, this.copy(cells))
   }
 

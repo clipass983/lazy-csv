@@ -110,6 +110,19 @@ async function streams(table: LazyTable, browser: BrowserTable, sink: Writable) 
 }
 
 import { openBlob as openReadOnly, readRow as one, readRows as many, type ReadTable } from 'lazy-csv/read'
+import { readRow, readRows } from 'lazy-csv'
+import { readRow as browserRow, readRows as browserRows } from 'lazy-csv/browser'
+
+function cancelReads(path: string, blob: Blob, signal: AbortSignal) {
+  readRow(path, 0, { signal, checkFileChanges: true })
+  readRows(path, [0], { signal })
+  browserRow(blob, 0, { signal })
+  browserRows(blob, [0], { signal, strict: true })
+  one(blob, 0, { signal, delimiter: ';' })
+  many(blob, [0], { signal })
+  // @ts-expect-error a signal must be an AbortSignal
+  readRow(path, 0, { signal: true })
+}
 
 function readOnly(blob: Blob) {
   const row: Promise<string[]> = one(blob, 0, { strict: true })

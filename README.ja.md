@@ -41,7 +41,7 @@ TypeScript で Node.js 入口（`lazy-csv`）を使うには `@types/node` が�
 
 - `await readRow(input, n, options?)` は 1 行のセルを `string[]` で返します。
 - `await readRows(input, positions, options?)` は `string[][]` を返します。行番号の配列（`readonly number[]`）を呼び出し時にコピーし、索引を共有して重複も含めて指定順に返します。配列以外を渡すと `TypeError` になります。
-- どちらもエラー時を含めてテーブルを自動で閉じます。無効な行番号や範囲外の行があれば、呼び出し全体が `RangeError` で失敗します。
+- どちらも第 3 引数の設定に `signal` を指定でき、エラー時を含めてテーブルを自動で閉じます。無効な行番号や範囲外の行があれば、呼び出し全体が `RangeError` で失敗します。
 
 設定はオブジェクトで渡します。例えば `{ delimiter: '\t' }` の代わりにタブ文字列だけを渡すと `TypeError` になります。`strict`、`checkFileChanges`、`overwrite` を指定する場合は真偽値を使います。
 
@@ -56,7 +56,7 @@ console.log(await readRow('cities.csv', 1))        // ['Tokyo', '1']
 console.log(await readRows('cities.csv', [0, 1]))  // [['city', 'value'], ['Tokyo', '1']]
 ```
 
-`readRow` と `readRows` は第 3 引数に `FileOptions` を指定できます。この 2 つの関数と `openCsv`、`withCsv` はファイルを開く前に設定を確定します。
+`readRow` と `readRows` は第 3 引数に `FileOptions` の各項目に加えて `signal` を指定できます。この 2 つの関数と `openCsv`、`withCsv` はファイルを開く前に設定を確定します。
 
 区切り文字はファイル名や内容からは判定しません。TSV では明示的に指定し、列数を確認してください。指定を忘れると各行が 1 セルとして読まれ、厳密検証も通ってしまうことがあります。`delimeter` などの未知の設定キーは実行時に無視されます。TypeScript では設定のオブジェクトリテラルに、Node.js のパスなら `satisfies FileOptions`、Blob や独自の入力元なら `satisfies Options` を付けると誤記を検出できます。
 
@@ -87,7 +87,7 @@ await withCsv('input.csv', async table => {
 
 `replaceRowAt(n, cells)`、`insertBeforeAt(n, cells)`、`deleteRowAt(n)` は 1 件ずつ await します。いずれも `getRow(n)` で現在の位置を調べるため、対象行がなければ `RangeError` になります。`replaceRowAt` と `insertBeforeAt` は呼び出し時に `cells` をコピーしてから行を取得します。`await insertBeforeAt(...)` の結果は新しい行の `RowId` です。挿入後の Tokyo の行番号は 2 です。位置が変わっても同じ行を編集するには、`getRow` で取得した ID を `replaceRow`、`insertBefore`、`deleteRow` に渡します。
 
-`await withCsv(path, fn, options?)` はコールバックの結果を返し、例外時もテーブルを閉じます。読み書きはコールバック内で await してください。`await openCsv(path, options?)` で開いた場合は、自分で `finally` から `await table.close()` を呼びます。
+`await withCsv(path, fn, options?)` はコールバックの結果を返し、例外時もテーブルを閉じます。第 2 引数にはコールバックを渡します。ここに設定オブジェクトを渡すと `TypeError` になります。読み書きはコールバック内で await してください。`await openCsv(path, options?)` で開いた場合は、自分で `finally` から `await table.close()` を呼びます。
 
 `fn` と `close()` の片方だけが失敗すると、`await withCsv(...)` で元の例外がそのまま発生します。両方が失敗すると `AggregateError` が発生し、`errors[0]` と `cause` にコールバックの例外、`errors[1]` に `close()` の例外が入ります。
 
@@ -95,7 +95,7 @@ await withCsv('input.csv', async table => {
 
 ## ブラウザ
 
-`lazy-csv/browser` と `lazy-csv/read` を解決できるバンドラーまたはインポートマップを使います。どちらも `readRow`、`readRows`、`openBlob` に File または Blob と任意の `Options` を渡せます。両方の `openBlob` がデータを読み込まずにテーブルを同期的に返します。編集する場合は `lazy-csv/browser` を使います。パス指定、`withCsv`、`save` は Node.js 専用です。
+`lazy-csv/browser` と `lazy-csv/read` を解決できるバンドラーまたはインポートマップを使います。どちらの入口でも `readRow`、`readRows`、`openBlob` には File または Blob が必須で、任意の `Options` を指定できます。パス文字列を渡すと `TypeError` になります。パス指定、`withCsv`、`save` には Node.js の `lazy-csv` を使います。両方の `openBlob` がデータを読み込まずにテーブルを同期的に返します。編集する場合は `lazy-csv/browser` を使います。
 
 ```js
 import { openBlob } from 'lazy-csv/browser'
@@ -155,15 +155,20 @@ try {
 - 反復は最初の取得要求から始まります。取得の合間の置換は可能です。挿入・追記・削除をするとイテレーターは無効になり、次の行を取得しようとすると例外が出ます。必要な位置から再開してください。途中でやめるには `break` を使います。
 - `maxRowBytes` の既定値は `Number.MAX_SAFE_INTEGER` です。`getRow` と `rows` は元行のデコード用に行全体の領域を確保する前に、行番号 0 の先頭 BOM と各行の終端 LF または CRLF を含めてバイト長を確認します。超過時は `RowTooLargeError`（`id`、`bytes`、`limit` を持つ `RangeError`）が発生し、その反復は終了します。後続行は取得できます。例外の `id` で該当行の置換や削除ができるのは、発行元の編集可能なテーブルが開いている間だけです。単発の読み取りや行番号による編集も `getRow` を使うため、この制限を受けます。編集済みセル、キャッシュ、出力、メモリ使用量全体は対象外です。
 
+`maxRowBytes` 超過と範囲外の行番号を区別するには、`error instanceof RangeError` より**先に** `error instanceof RowTooLargeError` を判定してください。上限超過では両方が真になります。無効な行番号や範囲外の指定では通常の `RangeError` が発生します。
+
 ## キャンセル
 
-`AbortSignal` は `getRow(n, { signal })`、`rows({ start, end, signal })`、`validate({ signal })` の形で渡します。これらのメソッドでは、設定に `null` や配列を指定した場合、`signal` の値が不正な場合、設定引数の位置またはその直後にシグナルを直接渡した場合に `TypeError` になります。`rows({}, end)` のように第 2 引数に数値を渡しても `TypeError` になります。`rows` が引数を検査するのは初回取得時です。`readRow` と `readRows` にキャンセルの設定はありません。
+3 つの入口すべてで、`readRow(input, n, { signal })` または `readRows(input, positions, { signal })` のように第 3 引数の設定に `AbortSignal` を渡せます。中断は呼び出し全体に適用され、`readRows` は途中までの結果を返さずに失敗します。
+
+開いたテーブルでは `getRow(n, { signal })`、`rows({ start, end, signal })`、`validate({ signal })` の形で渡します。これらのメソッドでは、設定に `null` や配列を指定した場合、`signal` の値が不正な場合、設定引数の位置またはその直後にシグナルを直接渡した場合に `TypeError` になります。`rows({}, end)` のように第 2 引数に数値を渡しても `TypeError` になります。`rows` が引数を検査するのは初回取得時です。
 
 順番待ちを終えて処理を開始するときや読み込み・行処理の合間に中断を確認し、検出時は `signal.reason` で Promise を拒否します。順番待ちの短縮や、進行中の読み込み・同期解析の中断はできません。新しいシグナルを渡すか、省略して再試行します。索引で確定した行境界は残りますが、未完の長い行は再走査が必要な場合があります。
 
 ## 行と出力
 
-- `await table.getRow(n)` は編集後の位置にある `Row`（`{ id, cells }`）を返します。無効な行番号や範囲外の指定は `RangeError` になります。取得した `string[]` の書き換えはテーブルに反映されません。
+- `await table.getRow(n)` は編集後の位置にある `Row`（`{ id, cells }`）を返します。無効な行番号や範囲外の指定は `RangeError` になります。
+- **取得した `cells` を直接書き換えてもテーブルは編集されません。** `const { id, cells } = await table.getRow(n)` の後で `cells[0] = 'Tokyo'` としても、変わるのは手元のコピーだけです。編集可能なテーブルに変更を反映するには `table.replaceRow(id, cells)` を呼びます。
 - 編集には同じテーブルで発行された ID オブジェクトをブランド付きの `RowId` 型のまま使います。`"added" in id` で追加行（通し番号 `id.added`）と元行（元の行番号 `id.index` とバイト範囲 `[id.start, id.end)`）を判別できます。同じ行を再取得しても別のオブジェクトになる場合があるため、同じテーブル内では `id.start` または `id.added` で比較します。複製した ID、別のテーブルの ID、削除済みの行の ID は使えません。
 - どちらの `LazyTable` でも `replaceRow(id, cells)`、`deleteRow(id)`、`insertBefore(id, cells)`、`appendRow(cells)` は同期的に実行され、挿入と追記は `RowId` を返します。セルの配列には 1 個以上の文字列が必要です。`insertBefore` は挿入先グループの改行を引き継ぎ、なければ LF を使います。置換は元の終端改行を保ちます。
 - `appendRow` は空ファイルにも使え、読み込みを行いません。追加行を行番号で取得するときは元ファイルの末尾の確定が必要です。追記は元の終端 LF または CRLF を継承します。終端改行なしなら LF で区切り、最終行は改行なしです。末尾がデータの CR なら、その CR を保つため区切りを CRLF にします。

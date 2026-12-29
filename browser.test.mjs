@@ -508,6 +508,35 @@ test('read methods diagnose a positional end or misplaced signal before I/O', as
   assert.equal(await table.validate({}, 'metadata'), 2)
 })
 
+test('both Blob entries explain the required input for file paths', async () => {
+  const expected = { name: 'TypeError', message: /Blob/ }
+  for (const entry of ['lazy-csv/read', 'lazy-csv/browser']) {
+    const { openBlob, readRow, readRows } = await import(entry)
+    assert.throws(() => openBlob('in.csv'), expected)
+    await assert.rejects(readRow('in.csv', 0), expected)
+    await assert.rejects(readRows('in.csv', [0]), expected)
+  }
+})
+
+test('Blob one-shot reads stop during a later row and close the table', async t => {
+  const { ReadTable } = await import('lazy-csv/read')
+  const close = t.mock.method(ReadTable.prototype, 'close')
+  const controller = new AbortController(), reason = Error('cancel second row')
+  const slices = []
+  class Input extends Blob {
+    slice(start, end) {
+      slices.push(start)
+      if (start === 2) controller.abort(reason)
+      return super.slice(start, end)
+    }
+  }
+  const input = new Input(['a\nlong\nc'])
+  await assert.rejects(readRows(input, [0, 1, 2], { signal: controller.signal, cacheBytes: 2 }),
+    error => error === reason)
+  assert.deepEqual(slices, [0, 2])
+  assert.equal(close.mock.callCount(), 1)
+})
+
 test('read-only one-shot helpers close on success and failure', async t => {
   const { readRow, readRows, ReadTable } = await import('lazy-csv/read')
   const close = t.mock.method(ReadTable.prototype, 'close')

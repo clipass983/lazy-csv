@@ -161,20 +161,17 @@ export class Reader {
 
   // Internal view for decoding. Never expose the cache itself to stream users.
   async row(start: number, end: number, signal?: AbortSignal) {
-    const first = await this.at(start, end-start <= 4096, signal)
-    signal?.throwIfAborted()
-    if (first.length >= end-start) return first.subarray(0, end-start)
-    const result = new Uint8Array(end-start)
-    result.set(first)
-    let n = first.length
-    while (n < result.length) {
-      const next = await this.at(start+n, end-start <= 4096, signal)
+    const length = end - start
+    let result
+    for (let n = 0;;) {
+      const part = (await this.at(start + n, length <= 4096, signal)).subarray(0, length - n)
       signal?.throwIfAborted()
-      const part = next.subarray(0, result.length-n)
-      result.set(part,n)
+      if (part.length === length) return part
+      result ??= new Uint8Array(length)
+      result.set(part, n)
       n += part.length
+      if (n === length) return result
     }
-    return result
   }
 
   async *range(start: number, end: number) {

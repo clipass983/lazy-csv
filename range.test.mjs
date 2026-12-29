@@ -29,6 +29,7 @@ test('source row limit protects allocation and supplies an editable original ID'
   let id
   await assert.rejects(t.getRow(0),e=>{
     assert.ok(e instanceof RowTooLargeError)
+    assert.ok(e instanceof RangeError)
     assert.equal(e.bytes,Buffer.byteLength(huge))
     assert.equal(e.limit,4)
     id=e.id
@@ -36,6 +37,7 @@ test('source row limit protects allocation and supplies an editable original ID'
   })
   assert.equal(t.stats().bytesRead,Buffer.byteLength(input))
   assert.deepEqual((await t.getRow(1)).cells,['last'])
+  await assert.rejects(t.getRow(2),e=>e instanceof RangeError && !(e instanceof RowTooLargeError))
   assert.deepEqual(await buffer(t.stream()),Buffer.from(input))
   t.replaceRow(id,['replacement'])
   assert.deepEqual((await t.getRow(0)).cells,['replacement'])
