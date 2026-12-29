@@ -14,6 +14,8 @@ Node.js 22+ and browsers · ESM · No runtime dependencies · [Live demo](https:
 
 `npm install lazy-csv`
 
+The Node.js entry (`lazy-csv`) requires `@types/node` in TypeScript projects. Install it with `npm install -D @types/node`.
+
 Runnable examples: [read and edit](examples/read-and-edit.mjs) · [browser Blob](examples/browser-blob.mjs) · [TSV validation](examples/tsv-validate.mjs). From a checkout, run `npm ci` first (it builds the package), then `node examples/read-and-edit.mjs`. In a project that installed the package, run `node node_modules/lazy-csv/examples/read-and-edit.mjs` instead.
 
 ### Node.js
@@ -27,9 +29,9 @@ const city = await readRow('large.csv', 1)       // ['Tokyo', '1']
 const rows = await readRows('large.csv', [0, 1])
 ```
 
-Use `readRow` for one row and `readRows` for a few. Both accept `FileOptions` as a third argument and close the table even on error. `readRows` shares one index and returns rows in request order, including duplicates. A missing row rejects the whole call with RangeError.
+Use `readRow` for one row and `readRows` for a few. Both accept `FileOptions` as a third argument and close the table even on error. `readRows` shares one index and returns rows in request order, including duplicates. It copies the positions at call time. Node.js also captures file options before opening the file. A missing row rejects the whole call with RangeError.
 
-The delimiter is never detected from the filename or content. For TSV, pass it explicitly and check the column count: without it, lines can read as a single cell and even strict validation can pass.
+The delimiter is never detected from the filename or content. For TSV, pass it explicitly and check the column count: without it, lines can read as a single cell and even strict validation can pass. Unknown option keys are ignored for compatibility. If the header has only one column, check for a typo such as `delimeter` instead of `delimiter`. In TypeScript, use `satisfies Options` on the options object literal to catch typos.
 
 ```js
 import { readRow } from 'lazy-csv'
@@ -61,6 +63,8 @@ Await each `replaceRowAt(n, cells)`, `insertBeforeAt(n, cells)` or `deleteRowAt(
 
 Import `readRow` and `readRows` from `lazy-csv/browser` and pass a File or Blob in place of a path. The same positional edits work on a blob table. File paths, `withCsv` and `save` are Node-only.
 
+For read-only access, import `openBlob` from `lazy-csv/read` to skip loading the editor and stream writer. It returns a table with `getRow`, `rows`, `validate`, `stats` and `close`. For a custom source, use `new ReadTable(source, options)` from the same entry point. This entry also provides `readRow` and `readRows` with the same arguments as the browser entry. Both close the table even on failure.
+
 Your bundler must resolve `lazy-csv/browser`. `openBlob` takes a File or Blob and returns immediately. Here `destination` is a `WritableStream<Uint8Array>`.
 
 ```js
@@ -81,7 +85,7 @@ export async function edit(file, destination) {
 
 ## Search up to 100 rows after the header
 
-The search stops at the first Tokyo row and caps each source row at 8 MiB. Both entry points export `RowTooLargeError`, `CsvSyntaxError` and the types `Options`, `Source`, `RowId`, `Row`, `RowRange` and `CsvErrorCode`. The Node.js entry also exports the `ByteReadable` type.
+The search stops at the first Tokyo row and caps each source row at 8 MiB. All entry points export `RowTooLargeError`, `CsvSyntaxError` and the types `Options`, `Source`, `RowId`, `Row`, `RowRange` and `CsvErrorCode`. The Node.js entry also exports the `ByteReadable` type.
 
 ```js
 import { openCsv, RowTooLargeError } from 'lazy-csv'
@@ -104,7 +108,7 @@ try {
 
 - `rows({ start, end, signal })` is a lazy async iterator over visible rows. Defaults are 0 and EOF. The end is exclusive. Bounds must be nonnegative safe integers with start ≤ end. An empty range reads nothing. Reaching EOF ends iteration, even if start is beyond EOF.
 - Iteration starts on the first pull. Replacements are allowed between pulls. Insert, append or delete invalidates the iterator and the next attempt to fetch a row throws. Restart with the desired positions. Use `break` to stop, or pass an AbortSignal. Aborting is cooperative between reads and rows. It cannot interrupt an in-flight read or synchronous work.
-- `maxRowBytes` is an optional nonnegative safe integer. By default there is no extra cap. Before allocating a whole original row for decoding, `getRow` and `rows` compare its byte length (including the first BOM and LF or CRLF) against the limit. A larger row throws `RowTooLargeError`, ending that iteration. Its `id` can be used to replace or delete the row. Indexing still scans for boundaries, so later rows remain accessible. This limit does not cover edited cells, cache blocks, output or total process memory.
+- `maxRowBytes` is an optional nonnegative safe integer. By default there is no extra cap. Before allocating a whole original row for decoding, `getRow` and `rows` compare its byte length (including the first BOM and LF or CRLF) against the limit. A larger row throws `RowTooLargeError`, ending that iteration. On an editable table, its `id` can be used to replace or delete the row. Indexing still scans for boundaries, so later rows remain accessible. This limit does not cover edited cells, cache blocks, output or total process memory.
 
 ## Rows and output
 
@@ -129,7 +133,7 @@ Node’s `openCsv` and `withCsv` accept `checkFileChanges: true` in their option
 
 ## Delimiters and validation
 
-Both entry points default to comma. Set `delimiter` explicitly for TSV (`'\t'`) or semicolon-separated files (`';'`). The filename has no effect. Indexing, reading and writing use the same delimiter, either a tab or one printable ASCII character (space through tilde) except `"`.
+All entry points default to comma. Set `delimiter` explicitly for TSV (`'\t'`) or semicolon-separated files (`';'`). The filename has no effect. Indexing, reading and writing use the same delimiter, either a tab or one printable ASCII character (space through tilde) except `"`.
 
 ```js
 import { writeFile } from 'node:fs/promises'
@@ -149,17 +153,19 @@ try {
 }
 ```
 
-- **Default** (`strict: false`). LF and CRLF end records. Only a double quote at the exact start of a field opens a quoted field. Quotes in `12"` and ` "x"` are literal. A suffix after a closing quote and a lone CR are data. An unclosed quoted field throws during a seek to EOF. Malformed UTF-8 is decoded with replacement characters. Raw streaming preserves the original bytes. In edited cells, unpaired UTF-16 surrogates become U+FFFD on export. With appended rows, the stream rejects an unclosed quote at EOF before emitting the append.
+- **Default** (`strict: false`). LF and CRLF end records. Only a double quote at the exact start of a field opens a quoted field. Quotes in `12"` and ` "x"` are literal. A suffix after a closing quote and a lone CR are data. An unclosed quoted field throws `CsvSyntaxError` (code `UNCLOSED_QUOTE`, a subclass of `SyntaxError`) during a seek to EOF. Malformed UTF-8 is decoded with replacement characters. Raw streaming preserves the original bytes. In edited cells, unpaired UTF-16 surrogates become U+FFFD on export. With appended rows, the stream rejects an unclosed quote at EOF before emitting the append.
 - **Strict** (`strict: true`). Check UTF-8 and CSV syntax while locating rows, including any skipped records. Reject bare quotes, any suffix after a closing quote, and lone CR outside quotes. Reject unpaired UTF-16 surrogates in edits with TypeError. Both modes preserve whitespace, embedded newlines in quotes, and the initial UTF-8 BOM. Doubled quotes inside quotes decode to one. A BOM-only file has zero records. If prefix deletion exposes a literal U+FEFF, output adds a BOM to protect that character. Column counts can vary.
 - **Preflight**. `await table.validate({ signal })` or `await table.validate()` strictly validates UTF-8 and this library's CSV dialect (LF or CRLF records, the configured delimiter, varying column counts allowed) over the entire original input regardless of the opening `strict` option, and returns its original row count, excluding edits. It does not certify RFC 4180 conformance, delimiter choice or column counts. It does not materialize rows or enforce `maxRowBytes`. In strict mode it extends the verified index to EOF. In default mode each call scans separately from byte zero without changing the regular index. Cancellation follows the same rules as `rows()`.
 - **Output**. Strict streams check the remaining unverified input as it is consumed. An error can arrive after earlier chunks have been delivered. If malformed input must be caught before writing, call `validate()` first and keep the input immutable. Stream checks do not advance the index.
-- **Diagnostics**. Both entry points export `CsvSyntaxError` and the type `CsvErrorCode`. The first detected issue reports a zero-based original logical `rowIndex` and absolute `byteOffset` including any BOM. Codes are `BARE_QUOTE`, `AFTER_QUOTE`, `BARE_CR`, `INVALID_UTF8` and `UNCLOSED_QUOTE`. The offset identifies the offending byte (the CR for a lone CR), or the file size for an incomplete sequence or missing closing quote at EOF.
+- **Diagnostics**. All entry points export `CsvSyntaxError` and the type `CsvErrorCode`. The first detected issue reports a zero-based original logical `rowIndex` and absolute `byteOffset` including any BOM. Codes are `BARE_QUOTE`, `AFTER_QUOTE`, `BARE_CR`, `INVALID_UTF8` and `UNCLOSED_QUOTE`. The offset identifies the offending byte (the CR for a lone CR), or the file size for an incomplete sequence or missing closing quote at EOF.
 
 ## Memory and custom sources
 
 Defaults are `indexBudgetBytes = 8388608`, `cacheBytes = 65536`, `recentRows = 0`.
 
 Use nonnegative safe integers for sizes and counts. Keep `cacheBytes` positive. A smaller index can mean more rescanning between checkpoints.
+
+If you keep returning to the same row, try `const table = await openCsv(path, { recentRows: 1 })`. On a Blob of 10,000 rows (9 ASCII characters plus LF, 10 bytes each), we called `getRow(9999)` once, then repeated it 100 times. With other defaults unchanged, the increase in `stats().parsedBytes` over those repeats fell from 3,200 bytes to 0. This measures rescanning, not I/O or elapsed time. Each slot reserves 24 bytes of the index budget, so the default of 0 leaves more room for checkpoints. It won't help the first lookup or a single forward pass.
 
 - `indexBudgetBytes` limits resident index arrays. Both this limit and `stats().indexBytes` exclude temporary buffers, including the extra checkpoint used by `validate()` in default mode. The minimum budget remains 24 bytes plus 24 bytes per requested recent row. After reserving space for recent rows, each fixed checkpoint costs 17 bytes. Checkpoints are at least 64 bytes apart. Recent entries are capped by file size in bytes. `stats()` reports actual index array bytes, bytes read, bytes scanned and original rows indexed. The cache holds up to 16 blocks totaling at most 1 MiB or one larger block. Below 4 KiB it holds one block. For `cacheBytes` from 4 KiB to below 1 MiB, `validate()` caches one additional 1 MiB block. On cache misses, reads use blocks of at most 4 KiB when rescanning indexed data with a stride of at most 2 KiB or decoding a source row of at most 4 KiB.
 - Individual rows, edit history retained for output, snapshots and temporary buffers need additional memory. An AVL tree tracks structural edits. Replacement looks up inserted and appended rows directly by ID. Each group stores added rows in blocks of up to 256. Interior insertions and deletions move rows locally and update subsequent block offsets. A single huge row can exceed array or string limits. No persistent index or concurrent input changes.

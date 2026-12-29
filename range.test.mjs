@@ -511,11 +511,34 @@ test('validation uses bulk reads in either mode and preserves the regular cache'
   }
 })
 
+test('successful validation keeps the bulk buffer only for single-block loose rescans', async () => {
+  const m=1048576, bytes=Buffer.alloc(2*m,'x'.repeat(126)+'\r\n')
+  for (const strict of [false,true]) for (const size of [128,m,m+1,2*m]) {
+    const calls=[]
+    const t=new LazyTable({size,async read(p,n){
+      calls.push([p,n])
+      return bytes.subarray(p,p+n)
+    }},{strict})
+    const scan=size<=m ? [[0,size]] : [[0,m],[m,size-m]]
+    const retained=!strict && size<=m ? size : 0
+    for (let pass=1;pass<=2;pass++) {
+      assert.equal(await t.validate(),Math.ceil(size/128))
+      const repeat=pass===2 && !strict && size>m
+      assert.deepEqual(calls,repeat ? [...scan,...scan] : scan)
+      assert.equal(t.stats().reads,calls.length)
+      assert.equal(t.stats().bytesRead,repeat ? size*2 : size)
+      assert.equal(t.reader.bulkBuf?.buffer.byteLength ?? 0,retained)
+    }
+    await t.close()
+  }
+})
+
 test('aborting a bulk read publishes only completed strict records and permits retry', async () => {
   const m=1048576, bytes=Buffer.from('a\r\n'+ 'x'.repeat(m)+'\r\nz')
   for (const strict of [false,true]) {
-    const c=new AbortController()
+    const c=new AbortController(), calls=[]
     const t=new LazyTable({size:bytes.length,async read(p,n){
+      calls.push([p,n])
       if (p===m) c.abort()
       return bytes.subarray(p,p+n)
     }},{strict})
@@ -523,6 +546,8 @@ test('aborting a bulk read publishes only completed strict records and permits r
     assert.equal(t.stats().indexedBytes,strict?3:0)
     assert.equal(t.stats().indexedRows,strict?1:0)
     assert.equal(await t.validate(),3)
+    assert.deepEqual(calls,[[0,m],[m,bytes.length-m],[m,bytes.length-m]])
+    assert.equal(t.reader.bulkBuf,undefined)
     assert.deepEqual((await t.getRow(2)).cells,['z'])
   }
 })

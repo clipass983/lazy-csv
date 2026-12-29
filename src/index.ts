@@ -1,7 +1,8 @@
 import { dirname, isAbsolute, sep } from 'node:path'
 import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
-import { TableCore, checkOptions, collectRows, type Options } from './core.js'
+import { TableCore } from './editable.js'
+import { checkOptions, copyPositions, collectRows, type Options } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
@@ -22,27 +23,24 @@ interface ByteEventMap {
 type ByteListener<E extends keyof ByteEventMap> = (...args: ByteEventMap[E]) => void
 type CustomEvent<E> = E extends keyof ByteEventMap ? never : E
 
+interface ListenerMethod<Stream> {
+  <E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): Stream
+  <E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): Stream
+}
+
 interface ByteMembers {
-  on<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
-  on<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
-  once<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
-  once<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
-  addListener<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
-  addListener<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
-  prependListener<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
-  prependListener<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
-  prependOnceListener<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
-  prependOnceListener<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
-  removeListener<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
-  removeListener<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
-  off<E extends keyof ByteEventMap>(event: E, listener: ByteListener<E>): this
-  off<E extends string | symbol>(event: CustomEvent<E>, listener: OtherListener): this
+  on: ListenerMethod<this>
+  once: ListenerMethod<this>
+  addListener: ListenerMethod<this>
+  prependListener: ListenerMethod<this>
+  prependOnceListener: ListenerMethod<this>
+  removeListener: ListenerMethod<this>
+  off: ListenerMethod<this>
   emit<E extends keyof ByteEventMap>(event: E, ...args: ByteEventMap[E]): boolean
   emit<E extends string | symbol>(event: CustomEvent<E>, ...args: any[]): boolean
   listeners<E extends keyof ByteEventMap>(event: E): ByteListener<E>[]
   listeners<E extends string | symbol>(event: CustomEvent<E>): OtherListener[]
-  rawListeners<E extends keyof ByteEventMap>(event: E): ByteListener<E>[]
-  rawListeners<E extends string | symbol>(event: CustomEvent<E>): OtherListener[]
+  rawListeners: ByteMembers['listeners']
   listenerCount<E extends keyof ByteEventMap>(event: E, listener?: ByteListener<E>): number
   listenerCount<E extends string | symbol>(event: CustomEvent<E>, listener?: OtherListener): number
   removeAllListeners(event?: string | symbol): this
@@ -67,13 +65,7 @@ interface ByteMembers {
  * bytes. It is assignable to `Readable`; widen to `Readable` first for
  * text chunks or APIs that need the plain type.
  */
-export type ByteReadable = Omit<Readable,
-  'on' | 'once' | 'addListener' | 'prependListener' | 'prependOnceListener' |
-  'removeListener' | 'off' | 'emit' | 'listeners' | 'rawListeners' |
-  'listenerCount' | 'removeAllListeners' | 'setEncoding' | 'pause' |
-  'resume' | 'unpipe' | 'wrap' | 'destroy' | 'setMaxListeners' |
-  'read' | 'iterator' | typeof Symbol.asyncIterator
-> & ByteMembers
+export type ByteReadable = Omit<Readable, keyof ByteMembers> & ByteMembers
 
 /** Node.js file options: the shared `Options` plus file-change detection. */
 export type FileOptions = Options & {
@@ -86,12 +78,6 @@ export type FileOptions = Options & {
 }
 
 const prepareOverwrite = new WeakMap<LazyTable, (path: string) => Promise<void>>()
-
-function checkFileOptions(options: FileOptions | undefined): void {
-  if (options?.checkFileChanges !== undefined &&
-      typeof options.checkFileChanges !== 'boolean')
-    throw TypeError('Expected boolean checkFileChanges option')
-}
 
 function cleanup(dir: string) {
   return rm(dir, { recursive: true, force: true }).catch(error => process.emitWarning(error))
@@ -112,7 +98,7 @@ export class LazyTable extends TableCore {
    * destination, including the input file; existing metadata is not kept.
    */
   async save(path: string, options: { overwrite?: boolean } = {}): Promise<void> {
-    checkOptions(options, 'save options', { boolean: 'pass { overwrite: true } instead' })
+    checkOptions(options, typeof options === 'boolean' ? 'pass { overwrite: true } instead' : 'pass { overwrite }', 'save options')
     const { overwrite = false } = options
     if (typeof overwrite !== 'boolean') throw TypeError('Expected boolean overwrite option')
     const data = this.chunks()
@@ -157,7 +143,13 @@ export class LazyTable extends TableCore {
  * `withCsv`. Directory paths reject with `EISDIR`.
  */
 export async function openCsv(path: string, options?: FileOptions) {
-  checkFileOptions(options)
+  if (options !== undefined) {
+    checkOptions(options, "for TSV pass { delimiter: '\\t' }")
+    const { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes, checkFileChanges } = options
+    options = { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes, checkFileChanges }
+    if (checkFileChanges !== undefined && typeof checkFileChanges !== 'boolean')
+      throw TypeError('Expected boolean checkFileChanges option')
+  }
   let file = await open(path, 'r')
   try {
     let stat = await file.stat()
@@ -259,8 +251,9 @@ export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Pr
  * request order including duplicates, sharing one index. One missing row
  * rejects the whole call with `RangeError`.
  */
-export function readRows(path: string, positions: readonly number[], options?: FileOptions) {
-  return withCsv(path, table => collectRows(table, positions), options)
+export async function readRows(path: string, positions: readonly number[], options?: FileOptions) {
+  const request = copyPositions(positions)
+  return withCsv(path, table => collectRows(table, request), options)
 }
 
 /** Read the cells of one zero-based position (header included). */

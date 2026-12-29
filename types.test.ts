@@ -108,3 +108,14 @@ async function streams(table: LazyTable, browser: BrowserTable, sink: Writable) 
   await pipeline(stream, sink)
   stream.destroy()
 }
+
+import { openBlob as openReadOnly, readRow as one, readRows as many, type ReadTable } from 'lazy-csv/read'
+
+function readOnly(blob: Blob) {
+  const row: Promise<string[]> = one(blob, 0, { strict: true })
+  const rows: Promise<string[][]> = many(blob, [1, 0] as const)
+  const table: ReadTable = openReadOnly(blob, { strict: true })
+  // @ts-expect-error read-only tables do not expose edits
+  table.deleteRowAt(0)
+  return table.getRow(0)
+}

@@ -7,11 +7,11 @@ export const BareTwo = BareUtf8 + 256, QuotedTwo = QuotedUtf8 + 256
 export const Record = 8192
 const BadQuote = Record + 1, BadSuffix = Record + 2, BadCR = Record + 3, BadUtf8 = Record + 4
 
-/** Kinds of strict CSV/UTF-8 validation failure reported by `CsvSyntaxError`. */
+/** Kinds of CSV/UTF-8 validation failure reported by `CsvSyntaxError`. */
 export type CsvErrorCode = 'BARE_QUOTE' | 'AFTER_QUOTE' | 'BARE_CR' | 'INVALID_UTF8' | 'UNCLOSED_QUOTE'
 
 /**
- * Strict validation failure. `rowIndex` is the zero-based original logical
+ * CSV syntax or UTF-8 validation failure. `rowIndex` is the zero-based original logical
  * row and `byteOffset` the absolute byte offset, including any BOM.
  */
 export class CsvSyntaxError extends SyntaxError {
@@ -77,8 +77,7 @@ export function invalid(state: number, row: number, offset: number): never {
   throw new CsvSyntaxError('INVALID_UTF8', row, offset)
 }
 
-export function checkEnd(state: number, row: number, size: number, strict: boolean) {
-  if (state === Quoted && !strict) throw SyntaxError('Unclosed quoted field')
+export function checkEnd(state: number, row: number, size: number) {
   if (state === Quoted) throw new CsvSyntaxError('UNCLOSED_QUOTE', row, size)
   if (state === AfterCR) invalid(BadCR, row, size)
   if (state >= BareUtf8) invalid(BadUtf8, row, size)

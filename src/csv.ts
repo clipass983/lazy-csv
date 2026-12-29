@@ -1,4 +1,4 @@
-import { BareTwo, QuotedTwo, Dialect, Bare, Quoted, Field, Record, checkEnd, invalid } from './dialect.js'
+import { CsvSyntaxError, BareTwo, QuotedTwo, Dialect, Bare, Quoted, Field, Record, checkEnd, invalid } from './dialect.js'
 import { Reader } from './source.js'
 
 function wordView(data: Uint8Array) {
@@ -111,7 +111,7 @@ export class Locator {
         }
       }
       from += chunk.length
-      if (from === this.size) checkEnd(state, row, from, this.dialect.strict)
+      if (from === this.size) checkEnd(state, row, from)
       yield chunk
     }
   }
@@ -125,6 +125,7 @@ export class Locator {
       // Even one-byte records cannot have an index equal to the file size.
       await scan.find(this.size, signal, true)
       signal?.throwIfAborted()
+      this.reader.endValidation(this.dialect.strict)
       return scan.count
     } finally {
       if (scan !== this) this.parsed += scan.parsed
@@ -219,7 +220,7 @@ export class Locator {
       if (extend) this.publish(start, count)
     }
     if (pos === size && start < size) {
-      checkEnd(state, count, size, this.dialect.strict)
+      checkEnd(state, count, size)
       if (count++ === index) result = { index, start, end: size }
     }
     if (extend) {
@@ -239,7 +240,7 @@ export class Locator {
   }
 }
 
-export function parse(text: string, delimiter: string) {
+export function parse(text: string, delimiter: string, span: Span) {
   const cells: string[] = []
   let i = 0
   for (;;) {
@@ -248,17 +249,12 @@ export function parse(text: string, delimiter: string) {
       ++i
       for (;;) {
         const quote = text.indexOf('"', i)
-        if (quote < 0) throw SyntaxError('Unclosed quoted field')
+        if (quote < 0) throw new CsvSyntaxError('UNCLOSED_QUOTE', span.index, span.end)
         value += text.slice(i, quote)
         i = quote + 1
         if (text[i] !== '"') break
         value += '"'
         ++i
-      }
-      if (text[i] === delimiter) {
-        cells.push(value)
-        i++
-        continue
       }
     }
     // Preserve bare quotes and any suffix after a closing quote verbatim.

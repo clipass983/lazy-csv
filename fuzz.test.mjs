@@ -321,6 +321,52 @@ test('gate concurrent source reads across edits and close in every queue order',
   }
 })
 
+test('cancelling a blocked web stream preserves snapshots across seeded edits', async () => {
+  const { LazyTable: WebTable } = await import('lazy-csv/browser')
+  const pick = random(0x138e74b9)
+  for (const strict of [false, true]) for (const fail of [false, true]) {
+    const model = ['one', 'two', 'three']
+    const serialize = () => Buffer.from(model.map(value => value + '\r\n').join(''))
+    const input = serialize()
+    const started = Promise.withResolvers(), release = Promise.withResolvers()
+    let blocked = false
+    const table = new WebTable({
+      size: input.length,
+      async read(p) {
+        if (!blocked && p === 1) {
+          blocked = true
+          started.resolve()
+          await release.promise
+          if (fail) throw Error('cancelled read failed')
+        }
+        return input.subarray(p, p + 1)
+      }
+    }, { strict, cacheBytes: 3 })
+    const reader = table.stream().getReader()
+    const pending = reader.read()
+    await started.promise
+    const cancelled = reader.cancel()
+    const snapshots = []
+    for (let step = 0; step < 32; step++) {
+      if (step % 8 === 0) snapshots.push([table.stream(), serialize()])
+      const i = pick(model.length), value = '京' + step
+      switch (model.length ? pick(4) : 0) {
+        case 0: table.appendRow([value]); model.push(value); break
+        case 1: await table.insertBeforeAt(i, [value]); model.splice(i, 0, value); break
+        case 2: await table.replaceRowAt(i, [value]); model[i] = value; break
+        case 3: await table.deleteRowAt(i); model.splice(i, 1); break
+      }
+    }
+    release.resolve()
+    await cancelled
+    assert.equal((await pending).done, true)
+    for (const [stream, expected] of snapshots) assert.deepEqual(await buffer(stream), expected)
+    assert.deepEqual(await buffer(table.stream()), serialize())
+    assert.deepEqual(await Array.fromAsync(table.rows(), row => row.cells[0]), model)
+    await table.close()
+  }
+})
+
 test('breaking a Node stream leaves concurrent and later snapshots readable', async () => {
   const bytes = Buffer.from('a\n' + 'b'.repeat(100000))
   const table = new LazyTable({
@@ -439,3 +485,65 @@ for (const [kind, token, code] of [
     }
   })
 }
+
+test('read and browser agree with a cell model before edits and after streaming', async () => {
+  const { openBlob: read } = await import('lazy-csv/read')
+  const { openBlob: edit } = await import('lazy-csv/browser')
+  const pick = random(0xdec29)
+  const tokens = ['', 'x', '😀', '"', '\r', 'a\nb', '\uFEFF', 'a'.repeat(67)]
+  for (let trial = 0; trial < 80; trial++) {
+    const delimiter = [',', '\t', '|', ' ', ';'][trial % 5]
+    const options = { delimiter, strict: !!(trial & 1), cacheBytes: [1, 3, 17, 4096][pick(4)],
+      recentRows: pick(4), indexBudgetBytes: 128 }
+    const cells = () => Array.from({length: 1 + pick(4)}, () =>
+      pick(5) ? tokens[pick(tokens.length)] : delimiter)
+    const model = Array.from({length: trial % 16}, cells)
+    const input = model.map((row, i) => row.map(s =>
+      s && !/["\r\n\uFEFF]/.test(s) && s !== delimiter && pick(2)
+        ? s : '"' + s.replaceAll('"', '""') + '"'
+    ).join(delimiter) + (i === model.length - 1 && pick(2) ? '' : pick(2) ? '\r\n' : '\n'))
+    const blob = new Blob([pick(2) ? '\uFEFF' : '', ...input])
+    const original = read(blob, options), table = edit(blob, options)
+    const count = model.length
+    async function check(t) {
+      const rows = await Array.fromAsync(t.rows())
+      assert.deepEqual(rows.map(r => r.cells), model, 'trial ' + trial)
+      await assert.rejects(t.getRow(model.length), RangeError)
+      return rows.map(r => r.id)
+    }
+    const ids = await check(table)
+    assert.deepEqual(await check(original), ids)
+    assert.equal(await original.validate(), count)
+    await original.close()
+    for (let step = 0; step < 32; step++) {
+      const i = pick(ids.length), row = cells()
+      switch (ids.length ? pick(4) : 0) {
+        case 0:
+          ids.push(table.appendRow(row))
+          model.push(row)
+          break
+        case 1:
+          ids.splice(i, 0, table.insertBefore(ids[i], row))
+          model.splice(i, 0, row)
+          break
+        case 2:
+          table.replaceRow(ids[i], row)
+          model[i] = row
+          break
+        case 3:
+          table.deleteRow(ids.splice(i, 1)[0])
+          model.splice(i, 1)
+      }
+      if (ids.length) {
+        const j = pick(ids.length)
+        assert.deepEqual(await table.getRow(j), {id: ids[j], cells: model[j]})
+      }
+    }
+    assert.equal(await table.validate(), count)
+    assert.deepEqual(await check(table), ids)
+    const reopened = read(await new Response(table.stream()).blob(), options)
+    await check(reopened)
+    assert.equal(await reopened.validate(), model.length)
+    await Promise.all([table.close(), reopened.close()])
+  }
+})

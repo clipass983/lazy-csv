@@ -63,6 +63,15 @@ export class Reader {
     return this.lookup(offset, compact, signal)
   }
 
+  // After success strict scans are at EOF. A loose rescan starts at byte zero,
+  // so only a single-block input can reuse the last block.
+  endValidation(strict: boolean) {
+    if (strict || this.bulkBase > 0) {
+      this.bulkBase = -1
+      this.bulkBuf = undefined
+    }
+  }
+
   private async bulk(offset: number, signal?: AbortSignal) {
     const base = Math.floor(offset / 1048576) * 1048576
     if (base !== this.bulkBase) {

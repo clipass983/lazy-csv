@@ -14,10 +14,15 @@
   ],
   "author": "clipasu",
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./read": {
+      "types": "./dist/read.d.ts",
+      "import": "./dist/read.js"
     },
     "./browser": {
       "types": "./dist/browser.d.ts",

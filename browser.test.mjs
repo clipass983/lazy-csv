@@ -361,3 +361,179 @@ test('invalid positions name the expected shape', async () => {
   await assert.rejects(readRow(new Blob(['a\n']), Symbol()),
     { name: 'RangeError', message: /Invalid row Symbol\(\)/ })
 })
+
+test('read-only entry supports lazy indexed reads, validation and cancellation', async () => {
+  const { openBlob, ReadTable, CsvSyntaxError, RowTooLargeError } = await import('lazy-csv/read')
+  const blob = new Blob(['a\tb\r\n"c\nd"\te'])
+  const table = openBlob(blob, { delimiter: '\t', strict: true, cacheBytes: 1 })
+  assert.ok(table instanceof ReadTable)
+  assert.equal(table.stats().reads, 0)
+  assert.equal('replaceRow' in table, false)
+  assert.equal('stream' in table, false)
+  await assert.rejects(table.getRow(0, { signal: AbortSignal.abort() }), { name: 'AbortError' })
+  const row = await table.getRow(1)
+  assert.deepEqual(row.cells, ['c\nd', 'e'])
+  assert.ok(Object.isFrozen(row.id))
+  assert.deepEqual(await Array.fromAsync(table.rows({ end: 1 })).then(rows => rows[0].cells), ['a', 'b'])
+  assert.equal(await table.validate(), 2)
+  await table.close()
+  await assert.rejects(table.getRow(0), /Closed table/)
+
+  const limited = new ReadTable(new BlobSource(blob), { maxRowBytes: 1 })
+  await assert.rejects(limited.getRow(0), RowTooLargeError)
+  await limited.close()
+  const malformed = openBlob(new Blob(['"unfinished']), { strict: true })
+  await assert.rejects(malformed.getRow(0), CsvSyntaxError)
+  await malformed.close()
+})
+
+test('matching offsets and serials do not transfer edit rights between tables', async () => {
+  const { openBlob: read, RowTooLargeError } = await import('lazy-csv/read')
+  const blob = new Blob(['x'.repeat(65537), '\ny'])
+  const options = { maxRowBytes: 1, cacheBytes: 4096 }
+  const tables = [read(blob, options), openBlob(blob, options), openBlob(blob, options)]
+  const [a, b, target] = tables
+  const ids = []
+  for (const t of tables) {
+    await assert.rejects(t.rows().next(), error => {
+      assert.ok(error instanceof RowTooLargeError)
+      ids.push(error.id)
+      return error.bytes === 65538
+    })
+    assert.deepEqual((await t.getRow(1)).cells, ['y'])
+  }
+  target.appendRow(['tail'])
+  for (const id of [ids[0], ids[1], (await a.getRow(1)).id, (await b.getRow(1)).id, b.appendRow(['b'])]) {
+    assert.throws(() => target.insertBefore(id, ['bad']), /Unknown/)
+    assert.throws(() => target.replaceRow(id, ['bad']), /Unknown/)
+    assert.throws(() => target.deleteRow(id), /Unknown/)
+  }
+  target.replaceRow(ids[2], ['small'])
+  assert.deepEqual((await Array.fromAsync(target.rows())).map(r => r.cells), [['small'], ['y'], ['tail']])
+  await Promise.all(tables.map(t => t.close()))
+})
+
+test('both entries drain queued work after interrupted validation and syntax failure', async () => {
+  const { ReadTable, CsvSyntaxError } = await import('lazy-csv/read')
+  for (const Table of [ReadTable, LazyTable]) {
+    const data = encode('\uFEFFa\r\nb"')
+    const gate = Promise.withResolvers(), started = Promise.withResolvers()
+    let closed = 0
+    const t = new Table({
+      size: data.length,
+      async read(p) {
+        started.resolve()
+        await gate.promise
+        assert.equal(closed, 0)
+        return data.subarray(p, p + 1)
+      },
+      async close() { closed++ }
+    }, { strict: true, cacheBytes: 1 })
+    const controller = new AbortController()
+    const canceled = assert.rejects(t.validate({signal: controller.signal}), {name: 'AbortError'})
+    await started.promise
+    controller.abort()
+    const failed = assert.rejects(t.validate(), CsvSyntaxError)
+    const first = t.rows().next()
+    const done = t.close()
+    assert.equal(t.close(), done)
+    assert.equal(t.stats().indexedRows, 0)
+    gate.resolve()
+    await Promise.all([canceled, failed, done])
+    assert.deepEqual((await first).value.cells, ['a'])
+    assert.equal(t.stats().indexedRows, 1)
+    assert.equal(closed, 1)
+    await assert.rejects(t.validate(), /Closed/)
+  }
+})
+
+test('blocked getRow follows shifts and replacements while rows detects invalidation', async () => {
+  for (const iterate of [false, true]) {
+    const data = encode('a\nb\nc')
+    const gate = Promise.withResolvers(), started = Promise.withResolvers()
+    const t = new LazyTable({ size: data.length, async read(p) {
+      if (p === 4) {
+        started.resolve()
+        await gate.promise
+      }
+      return data.subarray(p, p + 1)
+    } }, { cacheBytes: 1 })
+    const id = (await t.getRow(1)).id
+    const pending = iterate ? t.rows({start: 2}).next() : t.getRow(2)
+    await started.promise
+    t.insertBefore(id, ['new'])
+    t.replaceRow(id, ['updated'])
+    gate.resolve()
+    if (iterate) await assert.rejects(pending, /positions changed/)
+    else assert.deepEqual(await pending, { id, cells: ['updated'] })
+    assert.deepEqual((await t.getRow(3)).cells, ['c'])
+    await t.close()
+  }
+})
+
+test('read methods reject misplaced arguments before reading', async t => {
+  const table = openBlob(new Blob(['x\ny']))
+  t.after(() => table.close())
+  for (const bad of [1, false, '1', [], null, () => {}, AbortSignal.abort()]) {
+    await assert.rejects(table.rows(bad, 2).next(),
+      { name: 'TypeError', message: /rows\(\{ start, end \}\)/ })
+    for (const request of [table.getRow(0, bad), table.validate(bad)])
+      await assert.rejects(request, { name: 'TypeError', message: /\{ signal \}/ })
+  }
+  await assert.rejects(table.rows(AbortSignal.abort()).next(), /\{ signal \}/)
+  for (const signal of [null, false, {}, { aborted: true }, { throwIfAborted() {} }]) {
+    const options = { signal }
+    await assert.rejects(table.rows({ end: 0, signal }).next(), /AbortSignal/)
+    await assert.rejects(table.validate(options), /AbortSignal/)
+    await assert.rejects(table.getRow(0, options), /AbortSignal/)
+  }
+  assert.equal(table.stats().reads, 0)
+})
+
+test('read methods diagnose a positional end or misplaced signal before I/O', async t => {
+  const table = openBlob(new Blob(['x\ny']))
+  t.after(() => table.close())
+  for (const options of [undefined, {}, { start: 1 }]) {
+    await assert.rejects(table.rows(options, 1).next(),
+      { name: 'TypeError', message: /rows\(\{ start, end \}\)/ })
+  }
+  const signal = new AbortController().signal
+  for (const request of [
+    table.rows({}, signal).next(), table.getRow(0, undefined, signal), table.validate({}, signal)
+  ]) await assert.rejects(request, { name: 'TypeError', message: /\{ signal \}/ })
+  assert.equal(table.stats().reads, 0)
+
+  assert.deepEqual((await table.rows(undefined, undefined).next()).value.cells, ['x'])
+  assert.deepEqual((await table.getRow(1, {}, 7)).cells, ['y'])
+  assert.equal(await table.validate({}, 'metadata'), 2)
+})
+
+test('read-only one-shot helpers close on success and failure', async t => {
+  const { readRow, readRows, ReadTable } = await import('lazy-csv/read')
+  const close = t.mock.method(ReadTable.prototype, 'close')
+  const blob = new Blob(['a\tb\nc\td'])
+  const options = { delimiter: '\t' }
+  assert.deepEqual(await readRow(blob, 0, options), ['a', 'b'])
+  assert.deepEqual(await readRows(blob, [1, 0, 1], options), [['c','d'], ['a','b'], ['c','d']])
+  await assert.rejects(readRow(blob, 2), RangeError)
+  await assert.rejects(readRows(blob, 1), TypeError)
+  assert.equal(close.mock.callCount(), 4)
+})
+
+test('default mode reports unclosed quotes at the original byte EOF', async () => {
+  const { readRow, CsvSyntaxError } = await import('lazy-csv/read')
+  const blob = new Blob(['\uFEFFあ\n"foo'])
+  await assert.rejects(readRow(blob, 1, { cacheBytes: 1 }), error =>
+    error instanceof SyntaxError && error instanceof CsvSyntaxError &&
+    error.code === 'UNCLOSED_QUOTE' && error.rowIndex === 1 && error.byteOffset === blob.size)
+})
+
+test('Blob readRows captures the entire request before reading the first row', async () => {
+  for (const entry of ['lazy-csv/browser', 'lazy-csv/read']) {
+    const { readRows } = await import(entry)
+    const positions = [0,1]
+    const rows = readRows(new Blob(['a\nb']), positions)
+    positions.reverse()
+    assert.deepEqual(await rows, [['a'],['b']])
+  }
+})

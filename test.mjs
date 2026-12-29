@@ -725,6 +725,79 @@ test('overwrite replaces the path while pending and later reads use the open fil
   assert.equal(await readFile(path, 'utf8'), 'longer\na\nb\nc\nd\n')
 })
 
+test('overwrite snapshots an oversized row edit while a later row is being located', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'in')
+  // Header and quoted row together occupy exactly 24 blocks. "last" needs a fresh read.
+  const huge = '"' + '京\n""'.repeat(2 ** 18 - 2) + '"\r\n'
+  const input = '\uFEFFhead\n' + huge + 'last'
+  await writeFile(path, input)
+  const csv = await openCsv(path, { strict: true, checkFileChanges: true, maxRowBytes: 8, cacheBytes: 65536 })
+  t.after(() => csv.close())
+  const original = csv.stream()
+  let id
+  await assert.rejects(csv.getRow(1), error => {
+    assert.ok(error instanceof RowTooLargeError)
+    assert.equal(error.bytes, Buffer.byteLength(huge))
+    id = error.id
+    return true
+  })
+  csv.insertBefore(id, ['before'])
+  csv.replaceRow(id, ['short'])
+  assert.equal(csv.stats().bytesRead, Buffer.byteLength(input) - 4)
+  const reading = csv.getRow(3)
+  const saving = csv.save(path, { overwrite: true })
+  csv.replaceRow(id, ['later'])
+  const [row] = await Promise.all([reading, saving])
+  assert.deepEqual(row.cells, ['last'])
+  assert.equal(await readFile(path, 'utf8'), '\uFEFFhead\nbefore\r\nshort\r\nlast')
+  assert.deepEqual(await buffer(original), Buffer.from(input))
+  assert.deepEqual((await csv.getRow(2)).cells, ['later'])
+  csv.deleteRow(id)
+  assert.deepEqual((await csv.getRow(2)).cells, ['last'])
+  assert.equal(await text(csv.stream()), '\uFEFFhead\nbefore\r\nlast')
+})
+
+test('close drains a failed overwrite and its cleanup before reporting a source close error', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'out')
+  await writeFile(path, 'unchanged')
+  for (const fault of ['zero', 'resize']) {
+    const started = Promise.withResolvers(), release = Promise.withResolvers()
+    const bytes = Buffer.from('a\nb\nc\nd\n')
+    const failure = Error('close failed')
+    let calls = 0
+    const csv = new LazyTable({
+      size: bytes.length,
+      async read(p) {
+        if (p === 5) {
+          started.resolve()
+          await release.promise
+          if (fault === 'zero') return new Uint8Array()
+          this.size++
+        }
+        return bytes.subarray(p, p + 1)
+      },
+      async close() {
+        calls++
+        assert.deepEqual(await readdir(dir), ['out'])
+        throw failure
+      }
+    }, { cacheBytes: 4 })
+    const saved = assert.rejects(csv.save(path, { overwrite: true }),
+      fault === 'zero' ? /Invalid source read/ : /Source size changed/)
+    await started.promise
+    const closing = csv.close()
+    assert.equal(csv.close(), closing)
+    release.resolve()
+    await Promise.all([saved, assert.rejects(closing, error => error === failure)])
+    assert.equal(calls, 1)
+    assert.equal(await readFile(path, 'utf8'), 'unchanged')
+  }
+})
+
 test('failed overwrite preserves the original and cleans up temporary files', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'csv-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -874,4 +947,30 @@ test('invalid argument errors name the expected shape', async t => {
     { name: 'RangeError', message: /Invalid row range \(start=Symbol\(\), end=undefined\)/ })
   await assert.rejects(csv.rows({ end: Symbol() }).next(),
     { name: 'RangeError', message: /Invalid row range \(start=0, end=Symbol\(\)\)/ })
+})
+
+test('one-shot reads capture positions and file options before opening', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'in')
+  await writeFile(path, 'a;b\nc;d')
+  const positions = [0,1]
+  const options = { delimiter: ';' }
+  const rows = readRows(path, positions, options)
+  positions.reverse()
+  options.delimiter = ','
+  assert.deepEqual(await rows, [['a','b'],['c','d']])
+})
+
+test('openCsv captures inherited strict settings before awaiting I/O', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'in')
+  await writeFile(path, 'a"')
+  const options = Object.create({ strict: true })
+  const pending = openCsv(path, options)
+  options.strict = false
+  const table = await pending
+  t.after(() => table.close())
+  await assert.rejects(table.getRow(0), { code: 'BARE_QUOTE' })
 })

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+- After a successful `validate()`, the extra 1 MiB validation block is released when it cannot be reused, instead of staying resident until close.
+- `rows` rejects a numeric second argument with guidance to use `rows({ start, end })`. It, `getRow` and `validate` also reject an AbortSignal immediately after the options argument. Pass `{ signal }` in the options slot.
+- Both READMEs show when `recentRows: 1` saves rescanning and how it affects the index budget.
+- `readRows` copies the positions array at call time, and Node.js captures file options before opening the file, so mutating either while a read is starting no longer changes the request.
+- `rows`, `getRow` and `validate` reject malformed options and invalid signals with `TypeError`. Pass a range as `rows({ start, end })` and cancellation as `{ signal }`.
+- `lazy-csv/read` now includes `readRow` and `readRows` for File or Blob input, with automatic close even on error.
+- Unclosed quoted fields now report `CsvSyntaxError` with code `UNCLOSED_QUOTE`, original row and EOF byte offset in default mode too. Existing `SyntaxError` catches still work.
+- Document the Node.js TypeScript prerequisite and how to spot misspelled delimiter options. Clarify the first last-row lookup in the Japanese README.
+- Add a read-only entry point, `lazy-csv/read`: `openBlob` and `ReadTable` give lazy indexed reads, `rows`, `validate`, `stats` and `close` without loading the editor or stream writer (about 29% less gzip than the browser entry). The package now declares `sideEffects: false`.
+
 ## 0.5.1
 - `ByteReadable.setEncoding` is now a type error, so byte chunks cannot silently become strings. Widen to `Readable` for text.
 - Wrong-shaped JavaScript arguments that would silently select defaults now throw a `TypeError`: a bare delimiter string such as `openCsv(path, '\t')`, non-array `positions`, and non-boolean `checkFileChanges` or `overwrite`. Unknown option keys are still allowed.
