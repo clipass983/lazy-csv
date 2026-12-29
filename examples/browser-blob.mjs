@@ -11,8 +11,9 @@ const table = openBlob(blob)
 try {
   await table.replaceRowAt(1, ['Tokyo', '10'])
   table.appendRow(['Kyoto', '3'])
-  // text() buffers the whole result. For large files, await table.stream().pipeTo(destination).
-  console.log(await new Response(table.stream()).text())
+  // Preserve the BOM and all data bytes. For large files, await table.stream().pipeTo(destination).
+  const bytes = await new Response(table.stream()).arrayBuffer()
+  console.log(await readRow(new Blob([bytes]), 1))  // ['Tokyo', '10']
 } finally {
   await table.close()
 }

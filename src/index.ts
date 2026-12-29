@@ -3,7 +3,7 @@ import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promi
 import { Readable } from 'node:stream'
 import type { Abortable } from 'node:events'
 import { TableCore } from './editable.js'
-import { checkOptions, rowRequest, type Options, type ReadOptions } from './core.js'
+import { checkOptions, checkArgs, rowRequest, type Options, type ReadOptions } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
 
@@ -296,6 +296,7 @@ export async function withCsv<T>(
  * Closes the table even on failure.
  */
 export async function readRows(path: string, positions: readonly number[], options?: ReadOptions<FileOptions>) {
+  checkArgs(arguments.length)
   const { read, signal } = rowRequest(positions, options)
   const rows = await withCsv(path, read, options)
   signal?.throwIfAborted()
@@ -308,5 +309,6 @@ export async function readRows(path: string, positions: readonly number[], optio
  * positions reject with `RangeError`. Pass `{ signal }` to cancel the read.
  */
 export async function readRow(path: string, n: number, options?: ReadOptions<FileOptions>) {
+  checkArgs(arguments.length)
   return (await readRows(path, [n], options))[0]
 }

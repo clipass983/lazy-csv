@@ -42,6 +42,19 @@ test('stable handles, snapshot, BOM and mixed terminators',async()=>{
   assert.equal(await text(t.stream()),'\uFEFFy\r\n"a""b","c,d"\r\nA,"B,C"\n""')
 })
 
+test('row keys distinguish original offsets from added serials across position changes', async t => {
+  const csv = table('\nX')
+  t.after(() => csv.close())
+  const original = (await csv.getRow(1)).id
+  const added = csv.appendRow(['Y'])
+  assert.equal(original.start, added.added)
+  const rowKey = id => 'added' in id ? 'added:' + id.added : 'original:' + id.start
+  const labels = new Map([[rowKey(original), 'X'], [rowKey(added), 'Y']])
+  await csv.deleteRowAt(0)
+  assert.equal(labels.get(rowKey((await csv.getRow(0)).id)), 'X')
+  assert.equal(labels.get(rowKey((await csv.getRow(1)).id)), 'Y')
+})
+
 test('differential edits against array',async()=>{
   const rows=Array.from({length:100},(_,i)=>String(i))
   const t=table(rows.join('\n')+'\n',17,31,9)
@@ -789,6 +802,10 @@ test('one-shot reads validate and capture the signal on all three entries', asyn
     const { readRow, readRows } = await import(entry)
     const input = entry === 'lazy-csv' ? path : new Blob([data])
     const signal = AbortSignal.abort()
+    for (const [read, target] of [[readRow, 0], [readRows, [0]], [readRows, []]]) {
+      for (const extra of [signal, { signal }, undefined])
+        await assert.rejects(read(input, target, {}, extra), { name: 'TypeError', message: /\{ signal \}/ })
+    }
     await assert.rejects(readRow(input, 0, { signal }), { name: 'AbortError' })
     for (const positions of [[0, 1], []]) {
       await assert.rejects(readRows(input, positions, { signal }), error => error === signal.reason)
@@ -796,7 +813,7 @@ test('one-shot reads validate and capture the signal on all three entries', asyn
         { name: 'TypeError', message: /AbortSignal/ })
     }
     const controller = new AbortController(), reason = { stop: true }
-    const options = { signal: controller.signal, delimiter: ';' }
+    const options = { signal: controller.signal, delimiter: ';', unknownKey: 1 }
     assert.deepEqual(await readRow(input, 1, options), ['c', 'd'])
     const pending = readRows(input, [1, 0], options)
     options.signal = new AbortController().signal
@@ -1030,6 +1047,7 @@ test('out-of-range errors name the requested zero-based position', async () => {
 
 test('invalid row positions name the value and the requirement', async () => {
   const csv = table('a\nb\n')
+  await assert.rejects(csv.getRow('1'), { name: 'RangeError', message: /Invalid row "1":/ })
   for (const n of [-1, 1.1, NaN])
     await assert.rejects(csv.getRow(n), { name: 'RangeError',
       message: `Invalid row ${n}: positions must be nonnegative safe integers, ` +

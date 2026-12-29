@@ -98,20 +98,23 @@ If either `fn` or `close()` fails on its own, `withCsv` rejects with the origina
 Use a bundler or import map that resolves `lazy-csv/browser` and `lazy-csv/read`. On both entries, `readRow`, `readRows` and `openBlob` require a File or Blob and accept optional `Options`. A path string raises `TypeError`. For paths, `withCsv` or `save`, use `lazy-csv` on Node.js. Both versions of `openBlob` return immediately without reading bytes. For edits, use `lazy-csv/browser`.
 
 ```js
-import { openBlob } from 'lazy-csv/browser'
+import { openBlob, readRow } from 'lazy-csv/browser'
 
 const blob = new Blob(['city,value\nTokyo,1\n'])
 const table = openBlob(blob)
 try {
   await table.replaceRowAt(1, ['Tokyo', '2'])
   table.appendRow(['Kyoto', '7'])
-  console.log(await new Response(table.stream()).text())
+  const bytes = await new Response(table.stream()).arrayBuffer()
+  console.log(await readRow(new Blob([bytes]), 1))  // ['Tokyo', '2']
 } finally {
   await table.close()
 }
 ```
 
-`text()` buffers the whole result. For large files, use `await table.stream().pipeTo(destination)` with a `WritableStream<Uint8Array>`. Output is pulled on demand. Cancel the reader if stopping early. `BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`.
+`arrayBuffer()` preserves the raw output bytes. `Response.text()` removes a leading UTF-8 BOM when decoding. For example, deleting row 0 from `"H\n\uFEFF"` leaves one row containing U+FEFF. The stream emits six bytes (`EF BB BF EF BB BF`), a protective BOM followed by the cell value. On Node.js 24.22.1, `text()` returned `""` for these bytes. Reopen the bytes as above to read the cell. To keep both characters in a string, use `new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes)`.
+
+`arrayBuffer()` buffers the whole result. For large files, use `await table.stream().pipeTo(destination)` with a `WritableStream<Uint8Array>`. Output is pulled on demand. Cancel the reader if stopping early. `BlobSource` slices only requested ranges. You can also use `new LazyTable(new BlobSource(file), options)`.
 
 ## Read-only
 
@@ -159,9 +162,9 @@ To distinguish a row that exceeds `maxRowBytes` from an out-of-range position, c
 
 ## Cancellation
 
-On all three entries, pass an `AbortSignal` in the third argument of `readRow(input, n, { signal })` or `readRows(input, positions, { signal })`. Both helpers check the original signal again after closing the table. If you abort while `close()` is pending, the helper waits for it to finish and rejects without returning any rows.
+On all three entries, pass an `AbortSignal` in the third argument of `readRow(input, n, { signal })` or `readRows(input, positions, { signal })`. Both helpers reject any fourth argument with `TypeError`. They check the original signal again after closing the table. If you abort while `close()` is pending, the helper waits for it to finish and rejects without returning any rows.
 
-On an open table, use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. These methods reject malformed options (such as `null` or an array), invalid signals and a bare signal in or immediately after the options slot with `TypeError`. `rows` also rejects a numeric second argument, even in `rows({}, end)`. It checks arguments on the first pull.
+On an open table, use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. These methods reject malformed options (such as `null` or an array), invalid signals and a bare signal in or immediately after the options slot with `TypeError`. `rows` also rejects a number or string as its second argument. Use `rows({ start: 1, end: 2 })`. The first pull checks arguments and cancellation even for an empty range.
 
 When an abort is observed, the operation rejects with `signal.reason`. Checks happen when queued work starts and between reads or rows. Aborting cannot skip the queue or interrupt a pending read or synchronous parsing. Retry with a fresh signal or omit it. Confirmed row boundaries in the index survive cancellation. An unfinished long record may need another scan.
 
@@ -169,7 +172,8 @@ When an abort is observed, the operation rejects with `signal.reason`. Checks ha
 
 - `await table.getRow(n)` returns a `Row` with `{ id, cells }` at the current position after edits. Invalid or missing positions reject with `RangeError`.
 - **Changing `cells` directly does not edit the table.** After `const { id, cells } = await table.getRow(n)`, an assignment such as `cells[0] = 'Tokyo'` changes only your copy. On an editable table, call `table.replaceRow(id, cells)` to apply the change.
-- Keep the branded `RowId` object for edits on the same table. Use `"added" in id` to distinguish added rows (`id.added`, a serial number) from originals (`id.index`, the original row number, and `[id.start, id.end)`, the original byte range). Compare `id.start` or `id.added` within one table. Separate lookups may issue different objects for the same row. Copies, IDs from other tables and deleted IDs are rejected.
+- Keep the branded `RowId` object for edits on the same table. Use `"added" in id` to distinguish added rows (`id.added`, a serial number) from originals (`id.index`, the original row number, and `[id.start, id.end)`, the original byte range). Copies, IDs from other tables and deleted IDs are rejected.
+- For comparisons and `Map` keys **within one table**, include the row kind. Separate lookups may issue different objects for the same row, and an original byte offset can equal an added serial number. Use `const rowKey = id => 'added' in id ? 'added:' + id.added : 'original:' + id.start`. Appending `['Y']` to `"\nX"` gives distinct keys `original:1` for X and `added:1` for Y.
 - On either `LazyTable`, `replaceRow(id, cells)`, `deleteRow(id)`, `insertBefore(id, cells)` and `appendRow(cells)` are synchronous. Inserts and appends return a `RowId`. Cell arrays must contain one or more strings. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
 - `stream()` captures edits at call time. Unedited ranges retain their bytes. Browsers get a `ReadableStream<Uint8Array>`. On Node.js, `ByteReadable` delivers `Uint8Array` chunks to async iteration, `'data'` listeners and operators such as `forEach` and `reduce`. `read()` returns `Uint8Array | null`. For text, assign to `Readable` before calling `setEncoding`.

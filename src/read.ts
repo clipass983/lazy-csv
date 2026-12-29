@@ -1,4 +1,4 @@
-import { rowRequest, ReadTable, type Options, type ReadOptions } from './core.js'
+import { checkArgs, rowRequest, ReadTable, type Options, type ReadOptions } from './core.js'
 import { BlobSource, type BlobInput } from './blob.js'
 export { ReadTable }
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
@@ -21,6 +21,7 @@ export function openBlob(blob: BlobInput, options?: Options): ReadTable {
  * table even on failure.
  */
 export async function readRows(blob: BlobInput, positions: readonly number[], options?: ReadOptions) {
+  checkArgs(arguments.length)
   const table = openBlob(blob, options)
   let request, rows
   try {
@@ -39,5 +40,6 @@ export async function readRows(blob: BlobInput, positions: readonly number[], op
  * missing positions reject with `RangeError`. Pass `{ signal }` to cancel the read.
  */
 export async function readRow(blob: BlobInput, n: number, options?: ReadOptions) {
+  checkArgs(arguments.length)
   return (await readRows(blob, [n], options))[0]
 }

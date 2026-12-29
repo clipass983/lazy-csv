@@ -117,7 +117,7 @@ function validIndex(n: number, min = 0) {
 // formatting an invalid index replace the intended RangeError.
 function describe(value: unknown): string {
   try {
-    return String(value)
+    return typeof value === 'string' ? '"' + value + '"' : String(value)
   } catch {
     return typeof value
   }
@@ -197,7 +197,7 @@ export class ReadTable {
   // Structural edits invalidate positions between pulls. Replacements are safe.
   async *rows(options: RowRange = {}): AsyncGenerator<Row, void> {
     const hint = 'pass rows({ start, end }) or rows({ signal })'
-    if (typeof arguments[1] === 'number') throw TypeError(hint)
+    if (typeof arguments[1] === 'number' || typeof arguments[1] === 'string') throw TypeError(hint)
     const signal = readSignal(options, arguments[1], hint)
     const { start = 0, end } = options
     this.check()
@@ -205,13 +205,13 @@ export class ReadTable {
       throw RangeError(`Invalid row range (start=${describe(start)}, end=${describe(end)}): ` +
         'start and end must be nonnegative safe integers with start <= end ' +
         '(positions are zero-based and include the header)')
+    signal?.throwIfAborted() // Empty ranges never enter the loop.
     const revision = this.revision
     const verify = () => {
       signal?.throwIfAborted()
       if (revision !== this.revision) throw Error('Row positions changed during iteration')
     }
-    const limit = end ?? Number.MAX_SAFE_INTEGER + 1
-    for (let i = start; i < limit; i++) {
+    for (let i = start; i < (end ?? Number.MAX_SAFE_INTEGER + 1); i++) {
       verify()
       const row = await this.lookup(i, signal)
       verify()
@@ -304,6 +304,9 @@ export class ReadTable {
   }
 }
 
+export function checkArgs(count: number) {
+  if (count > 3) throw TypeError('pass { signal } as argument 3')
+}
 
 // Capture the request before Node opens the file. Keep the signal itself live.
 export function rowRequest(positions: readonly number[], options: ReadOptions = {}) {

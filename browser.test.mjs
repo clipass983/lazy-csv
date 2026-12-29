@@ -34,6 +34,18 @@ test('File and Blob share Node CSV parsing, IDs, snapshot semantics and output b
   await Promise.all([web.close(),node.close()])
 })
 
+test('raw browser output preserves a lone U+FEFF row after deleting the header', async t => {
+  const table = openBlob(new Blob(['H\n\uFEFF']))
+  t.after(() => table.close())
+  await table.deleteRowAt(0)
+  const output = await new Response(table.stream()).arrayBuffer()
+  assert.deepEqual(new Uint8Array(output), encode('\uFEFF\uFEFF'))
+  const reopened = openBlob(new Blob([output]))
+  t.after(() => reopened.close())
+  assert.equal(await reopened.validate(), 1)
+  assert.deepEqual((await reopened.getRow(0)).cells, ['\uFEFF'])
+})
+
 test('slice bounds, pull backpressure, cancellation and output isolation',async()=>{
   const slices=[]
   class Tracked extends Blob {
@@ -490,12 +502,23 @@ test('read methods reject misplaced arguments before reading', async t => {
   assert.equal(table.stats().reads, 0)
 })
 
+test('empty row ranges respect cancellation on first pull without reading', async t => {
+  const table = openBlob(new Blob(['x\ny']))
+  t.after(() => table.close())
+  const signal = AbortSignal.abort(Error('stop'))
+  const range = { start: 1, end: 1, unknownKey: true }
+  await assert.rejects(table.rows({ ...range, signal }).next(), error => error === signal.reason)
+  assert.equal((await table.rows(range).next()).done, true)
+  assert.equal(table.stats().reads, 0)
+})
+
 test('read methods diagnose a positional end or misplaced signal before I/O', async t => {
   const table = openBlob(new Blob(['x\ny']))
   t.after(() => table.close())
   for (const options of [undefined, {}, { start: 1 }]) {
-    await assert.rejects(table.rows(options, 1).next(),
-      { name: 'TypeError', message: /rows\(\{ start, end \}\)/ })
+    for (const end of [1, '2', ''])
+      await assert.rejects(table.rows(options, end).next(),
+        { name: 'TypeError', message: /rows\(\{ start, end \}\)/ })
   }
   const signal = new AbortController().signal
   for (const request of [

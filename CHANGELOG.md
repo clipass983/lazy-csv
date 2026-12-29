@@ -1,12 +1,15 @@
 # Changelog
 
 ## Unreleased
+- All three entries reject extra arguments to `readRow` and `readRows` with `TypeError`. Pass `{ signal }` in the third argument. Unknown option keys are still ignored.
+- `rows` checks for cancellation even on empty ranges. Invalid string positions are quoted in `getRow` and `rows` errors.
+- Both READMEs show how to include the row kind in `Map` keys and preserve output bytes when `Response.text()` strips a BOM. Row IDs and stream bytes are unchanged.
 - `readRow` and `readRows` now honor `options.signal` on all three entries. Cancellation rejects the whole request with `signal.reason`.
 - Numeric arguments to `deleteRow`, `replaceRow` and `insertBefore` now raise a `TypeError` pointing to the corresponding positional method. Both Blob entries explain the File or Blob requirement for path strings. `withCsv` reports a missing or misplaced callback before opening the file.
 - Both READMEs show how to apply changes to `getRow` cells with `replaceRow` and how to distinguish `RowTooLargeError` from other `RangeError` instances.
 - Add `lazy-csv/read` for File or Blob input. `openBlob` returns a `ReadTable` with `getRow`, `rows`, `validate`, `stats` and `close` without loading the editor or stream writer. The entry also exports `readRow` and `readRows`, which close their table even on error. The package now declares `sideEffects: false`.
 - `readRows` copies the positions array at call time on all three entries. Node.js captures file options before opening the file.
-- `getRow`, `rows` and `validate` reject malformed options, invalid signals and a bare `AbortSignal` in or immediately after the options slot with `TypeError`. Use `{ signal }`. On the first pull, `rows` also rejects a numeric second argument. Use `rows({ start, end })`.
+- `getRow`, `rows` and `validate` reject malformed options, invalid signals and a bare `AbortSignal` in or immediately after the options slot with `TypeError`. Use `{ signal }`. On the first pull, `rows` also rejects a number or string as its second argument. Use `rows({ start, end })`.
 - Even in default mode, an unclosed quoted field detected at EOF now reports `CsvSyntaxError` with code `UNCLOSED_QUOTE`, the original row index and the input size as the byte offset. Existing `SyntaxError` catches still work.
 - After successful validation, `validate()` retains its extra block only for default-mode inputs of at most 1 MiB. This block is used when `cacheBytes` is at least 4 KiB and below 1 MiB.
 - If both the `withCsv` callback and `close()` fail, `withCsv` rejects with an `AggregateError`. Its `errors` list contains the callback error first and the close error second. The callback error is also the `cause`. Single failures pass through unchanged.
