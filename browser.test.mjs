@@ -46,6 +46,16 @@ test('raw browser output preserves a lone U+FEFF row after deleting the header',
   assert.deepEqual((await reopened.getRow(0)).cells, ['\uFEFF'])
 })
 
+test('only the replaced TSV row re-encodes malformed UTF-8 in an unchanged cell', async t => {
+  const row = Uint8Array.of(0xff, 9, 49, 10)
+  const table = openBlob(new Blob([row, row]), { delimiter: '\t' })
+  t.after(() => table.close())
+  const { cells } = await table.getRow(1)
+  cells[1] = '2'
+  await table.replaceRowAt(1, cells)
+  assert.deepEqual(await bytes(table.stream()), Uint8Array.of(...row, 0xef, 0xbf, 0xbd, 9, 50, 10))
+})
+
 test('slice bounds, pull backpressure, cancellation and output isolation',async()=>{
   const slices=[]
   class Tracked extends Blob {
@@ -526,7 +536,8 @@ test('read methods diagnose a positional end or misplaced signal before I/O', as
   ]) await assert.rejects(request, { name: 'TypeError', message: /\{ signal \}/ })
   assert.equal(table.stats().reads, 0)
 
-  assert.deepEqual((await table.rows(undefined, undefined).next()).value.cells, ['x'])
+  await assert.rejects(table.rows(undefined, undefined).next(), TypeError)
+  assert.deepEqual((await table.rows(undefined).next()).value.cells, ['x'])
   assert.deepEqual((await table.getRow(1, {}, 7)).cells, ['y'])
   assert.equal(await table.validate({}, 'metadata'), 2)
 })

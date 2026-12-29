@@ -72,7 +72,8 @@ export class Locator {
 
   constructor(private reader: Reader, private size: number, budget: number, hot: number,
     private dialect: Dialect) {
-    if (hot >= Math.floor(budget / 24)) throw RangeError('Insufficient index budget')
+    if (hot >= Math.floor(budget / 24))
+      throw RangeError(`indexBudgetBytes must be at least ${24n * BigInt(hot + 1)} bytes`)
     // Two doubles and one state byte per fixed checkpoint.
     const capacity = Math.floor((budget - hot * 24) / 17)
     this.stride = Math.max(64, Math.ceil(size / capacity))

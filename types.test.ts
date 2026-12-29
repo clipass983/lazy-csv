@@ -187,12 +187,17 @@ function inputs(path: string, blob: NodeBlob, file: NodeFile) {
 }
 
 function cancelReads(path: string, blob: Blob, signal: AbortSignal) {
+  const options = { delimiter: '\t', signal } satisfies Parameters<typeof readRow>[2]
+  readRow(path, 0, options)
+  readRows(path, [0], options)
+  readRows(path, [0], { delimiter: '\t', signal } satisfies Parameters<typeof readRows>[2])
+  browserRow(blob, 0, { signal } satisfies Parameters<typeof browserRow>[2])
+  browserRows(blob, [0], { signal, strict: true } satisfies Parameters<typeof browserRows>[2])
+  one(blob, 0, { signal, delimiter: ';' } satisfies Parameters<typeof one>[2])
+  many(blob, [0], { signal } satisfies Parameters<typeof many>[2])
   readRow(path, 0, { signal, checkFileChanges: true })
-  readRows(path, [0], { signal })
-  browserRow(blob, 0, { signal })
-  browserRows(blob, [0], { signal, strict: true })
-  one(blob, 0, { signal, delimiter: ';' })
-  many(blob, [0], { signal })
+  // @ts-expect-error the third parameter still catches misspelled options
+  const typo = { delimeter: '\t', signal } satisfies Parameters<typeof readRow>[2]
   // @ts-expect-error a signal must be an AbortSignal
   readRow(path, 0, { signal: true })
   // @ts-expect-error pass the signal in an options object

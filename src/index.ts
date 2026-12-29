@@ -121,6 +121,7 @@ export class LazyTable extends TableCore {
    * await each overwrite before starting the next one.
    */
   async save(path: string, options: { overwrite?: boolean } = {}): Promise<void> {
+    if (typeof path !== 'string') throw TypeError('Expected a path string. Use fileURLToPath for file URLs')
     checkOptions(options, typeof options === 'boolean' ? 'pass { overwrite: true } instead' : 'pass { overwrite }', 'save options')
     const { overwrite = false } = options
     if (typeof overwrite !== 'boolean') throw TypeError('Expected boolean overwrite option')

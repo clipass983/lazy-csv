@@ -330,6 +330,52 @@ test('ID edits suggest their positional equivalents and cells need an explicit r
   }
 })
 
+test('rows rejects every extra argument on first pull before reading on all three entries', async t => {
+  const data = 'a\nb\nc'
+  const blob = new Blob([data])
+  for (const csv of [table(data), (await import('lazy-csv/browser')).openBlob(blob),
+    (await import('lazy-csv/read')).openBlob(blob)]) {
+    t.after(() => csv.close())
+    const signal = AbortSignal.abort()
+    for (const extra of [{ signal }, signal, {}, null, false, undefined]) {
+      const it = csv.rows({ start: 1, end: 3 }, extra)
+      await assert.rejects(it.next(), { name: 'TypeError', message: /rows\(.*signal/ })
+    }
+    await assert.rejects(csv.rows({ end: 0 }, undefined, { signal }).next(), TypeError)
+    assert.equal(csv.stats().reads, 0)
+  }
+})
+
+test('rows captures bounds and the live signal before the first pull', async t => {
+  const csv = table('a\nb\nc\nd')
+  t.after(() => csv.close())
+  const controller = new AbortController()
+  const range = { start: 0, end: 2, get unknownKey() { throw Error('unused') } }
+  const first = csv.rows(range)
+  range.start = 2
+  range.end = 4
+  const second = csv.rows(range)
+  range.signal = controller.signal
+  const pending = csv.rows(range)
+  range.signal = undefined
+  controller.abort(Error('cancel before next'))
+  await assert.rejects(pending.next(), error => error === controller.signal.reason)
+  assert.equal(csv.stats().reads, 0)
+  assert.deepEqual(await Array.fromAsync(first, row => row.cells[0]), ['a', 'b'])
+  assert.deepEqual(await Array.fromAsync(second, row => row.cells[0]), ['c', 'd'])
+})
+
+test('rows reads options at call time and reports a getter failure on first pull', async t => {
+  const csv = table('a\nb')
+  t.after(() => csv.close())
+  const failure = Error('range unavailable')
+  let calls = 0
+  const it = csv.rows({ get start() { calls++; throw failure } })
+  assert.equal(calls, 1)
+  await assert.rejects(it.next(), error => error === failure)
+  assert.equal(csv.stats().reads, 0)
+})
+
 test('invalid bounds, abort and repeated close', async () => {
   const t = table('a\nb\n', 1)
   for (const n of [-1, .1, NaN, Infinity, '1']) {
@@ -978,6 +1024,27 @@ test('close drains a failed overwrite and its cleanup before reporting a source 
   }
 })
 
+test('default save copies an unparsed tail while validation and strict save reject it', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const out = join(dir, 'out')
+  const csv = table('ok\n"bad')
+  t.after(() => csv.close())
+  await csv.replaceRowAt(0, ['new'])
+  await csv.save(out)
+  assert.equal(await readFile(out, 'utf8'), 'new\n"bad')
+  const unclosed = { code: 'UNCLOSED_QUOTE', rowIndex: 1, byteOffset: 7 }
+  await assert.rejects(csv.validate(), unclosed)
+  await assert.rejects(csv.getRow(1), unclosed)
+  csv.appendRow(['next'])
+  await assert.rejects(buffer(csv.stream()), unclosed)
+  await withCsv(out, async strict => {
+    await strict.replaceRowAt(0, ['ok'])
+    await assert.rejects(strict.save(join(dir, 'strict')), { code: 'UNCLOSED_QUOTE' })
+  }, { strict: true })
+  assert.deepEqual(await readdir(dir), ['out'])
+})
+
 test('failed overwrite preserves the original and cleans up temporary files', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'csv-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -1106,9 +1173,13 @@ test('wrong argument shapes reject instead of selecting defaults', async t => {
       /Expected boolean checkFileChanges option/)
   assert.deepEqual(await readRow(src, 0, { delimiter: '\t', checkFileChanges: true }), ['x', 'y'])
   assert.deepEqual(await readRow(src, 0, { delimiter: '\t', unknownKey: 1 }), ['x', 'y'])
+  assert.deepEqual(await readRow(src, 0, { delimeter: '\t', strict: true }), ['x\ty'])
 
   const csv = await openCsv(src, { delimiter: '\t' })
   t.after(() => csv.close())
+  await assert.rejects(csv.save(new URL('out.tsv', import.meta.url)),
+    { name: 'TypeError', message: /path.*string.*fileURLToPath/i })
+  assert.equal(csv.stats().reads, 0)
   await assert.rejects(csv.save(join(dir, 'out.tsv'), true), /pass \{ overwrite: true \} instead/)
   await assert.rejects(csv.save(join(dir, 'out.tsv'), null), /Expected save options object/)
   await assert.rejects(csv.save(join(dir, 'out.tsv'), { overwrite: 'false' }),

@@ -43,7 +43,12 @@ Row positions are nonnegative safe integers, starting at 0 and counting the head
 - `await readRows(input, positions, options?)` returns `string[][]`. It copies the positions array (`readonly number[]`) at call time, shares one index and preserves order and duplicates. Passing a non-array raises `TypeError`.
 - Both helpers accept an optional `signal` in the third argument and close their table even on error. Invalid or missing positions reject the whole call with `RangeError`.
 
-Pass options as an object. For example, a bare tab string in place of `{ delimiter: '\t' }` raises `TypeError`. The `strict`, `checkFileChanges` and `overwrite` flags must be booleans when supplied.
+Pass an object such as `{ delimiter: '\t' }`. A bare tab string raises `TypeError`. Use booleans for `strict`, `checkFileChanges` and `overwrite`.
+
+Unknown keys like `delimeter` are ignored at runtime. In TypeScript, check object literals for typos with `satisfies`.
+
+- For `openCsv` and `withCsv` use `satisfies FileOptions`. For `openBlob` and custom sources use `satisfies Options`. Neither type includes `signal`.
+- For one-shot reads on any entry, use the third parameter type, e.g. `const options = { delimiter: '\t', signal } satisfies Parameters<typeof readRow>[2]`. For `readRows` use `satisfies Parameters<typeof readRows>[2]`.
 
 ## Node.js
 
@@ -58,7 +63,7 @@ console.log(await readRows('cities.csv', [0, 1]))  // [['city', 'value'], ['Toky
 
 `readRow` and `readRows` take `FileOptions` plus an optional `signal` as a third argument. `openCsv`, `withCsv` and both helpers capture their options before opening the file.
 
-The delimiter is never detected from the filename or content. For TSV, pass it explicitly and check the column count. Otherwise, lines can read as a single cell and even strict validation can pass. Unknown keys such as `delimeter` are ignored at runtime. To catch typos in TypeScript, check the options literal with `satisfies FileOptions` for Node.js paths or `satisfies Options` for Blobs and custom sources.
+The delimiter is never inferred from the filename or content. For TSV, specify it and check the column count. Otherwise each line can read as a single cell and still pass strict validation.
 
 ```js
 import { writeFile } from 'node:fs/promises'
@@ -154,35 +159,36 @@ try {
 }
 ```
 
-- `rows({ start, end, signal })` is a lazy async iterator of `Row` objects in the current table. Defaults are 0 and EOF. The end is exclusive. Bounds must be nonnegative safe integers with start ≤ end or the first pull rejects with `RangeError`. An empty range reads nothing. Reaching EOF ends iteration, even if start is beyond EOF.
-- Iteration starts on the first pull. Replacements are allowed between pulls. Insert, append or delete invalidates the iterator and the next attempt to fetch a row throws. Restart with the desired positions. Use `break` to stop early.
+- `rows({ start, end, signal })` returns a lazy async iterator of `Row` objects. It captures the bounds and signal reference at call time. You can still abort that signal. Defaults are 0 and EOF, with `end` exclusive. Bounds must be nonnegative safe integers with start ≤ end or the first pull rejects with `RangeError`. Empty ranges read nothing. Iteration stops at EOF even if start is beyond it.
+- After the first pull, you can replace rows between pulls. Inserting, appending or deleting makes the next fetch throw. Restart at the desired position. Use `break` to stop early.
 - `maxRowBytes` defaults to `Number.MAX_SAFE_INTEGER`. Before allocating a whole original row for decoding, `getRow` and `rows` compare its byte length (including the file BOM on row 0 and any LF or CRLF) against the limit. A larger row raises `RowTooLargeError` (a `RangeError` with `id`, `bytes` and `limit`), ending that iteration. Later rows remain accessible. Only the same open editable table can use the error's `id` to replace or delete the row. One-shot helpers and positional edits also use `getRow` and can hit this limit. It does not cover edited cells, cache blocks, output or total memory.
 
 To distinguish a row that exceeds `maxRowBytes` from an out-of-range position, check `error instanceof RowTooLargeError` **before** `error instanceof RangeError`. Both checks succeed for an oversized row. An invalid or missing position raises a plain `RangeError`.
 
 ## Cancellation
 
-On all three entries, pass an `AbortSignal` in the third argument of `readRow(input, n, { signal })` or `readRows(input, positions, { signal })`. Both helpers reject any fourth argument with `TypeError`. They check the original signal again after closing the table. If you abort while `close()` is pending, the helper waits for it to finish and rejects without returning any rows.
+On all entries, pass an `AbortSignal` via `readRow(input, n, { signal })` or `readRows(input, positions, { signal })`. A fourth argument causes `TypeError`. Both helpers recheck the signal after `close()`, so aborting during close rejects the whole request once it finishes.
 
-On an open table, use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. These methods reject malformed options (such as `null` or an array), invalid signals and a bare signal in or immediately after the options slot with `TypeError`. `rows` also rejects a number or string as its second argument. Use `rows({ start: 1, end: 2 })`. The first pull checks arguments and cancellation even for an empty range.
+Use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. Invalid options (e.g. `null` or arrays), invalid signals and bare signals in or just after the options slot cause `TypeError`. For `rows`, any extra argument (even `undefined`) causes `TypeError`. The first `next()` reports argument errors or cancellation even for empty ranges.
 
-When an abort is observed, the operation rejects with `signal.reason`. Checks happen when queued work starts and between reads or rows. Aborting cannot skip the queue or interrupt a pending read or synchronous parsing. Retry with a fresh signal or omit it. Confirmed row boundaries in the index survive cancellation. An unfinished long record may need another scan.
+Operations check for cancellation when dequeued and between reads or rows, rejecting with `signal.reason`. Aborting cannot bypass the queue or interrupt a pending read or synchronous parsing. Retry with a fresh signal or omit it. Indexed rows survive cancellation. Unfinished records may need rescanning.
 
 ## Rows and output
 
 - `await table.getRow(n)` returns a `Row` with `{ id, cells }` at the current position after edits. Invalid or missing positions reject with `RangeError`.
-- **Changing `cells` directly does not edit the table.** After `const { id, cells } = await table.getRow(n)`, an assignment such as `cells[0] = 'Tokyo'` changes only your copy. On an editable table, call `table.replaceRow(id, cells)` to apply the change.
+- **`cells` is a copy.** After `const { id, cells } = await table.getRow(n)`, changing `cells[1]` only affects your copy. Call `table.replaceRow(id, cells)` to apply it.
+- **`stream()` and `save()` preserve original bytes by row.** They copy untouched rows. With `replaceRow` or `replaceRowAt`, they re-encode every cell in the row. In default mode, TSV bytes `FF 09 31 0A` decode to `['\uFFFD', '1']`. Changing only `cells[1]` to `'2'` and calling `replaceRow(id, cells)` produces `EF BF BD 09 32 0A`. The unchanged first cell now uses the UTF-8 encoding of U+FFFD. `validate()` detects the original `FF` as `INVALID_UTF8`.
 - Keep the branded `RowId` object for edits on the same table. Use `"added" in id` to distinguish added rows (`id.added`, a serial number) from originals (`id.index`, the original row number, and `[id.start, id.end)`, the original byte range). Copies, IDs from other tables and deleted IDs are rejected.
 - For comparisons and `Map` keys **within one table**, include the row kind. Separate lookups may issue different objects for the same row, and an original byte offset can equal an added serial number. Use `const rowKey = id => 'added' in id ? 'added:' + id.added : 'original:' + id.start`. Appending `['Y']` to `"\nX"` gives distinct keys `original:1` for X and `added:1` for Y.
 - On either `LazyTable`, `replaceRow(id, cells)`, `deleteRow(id)`, `insertBefore(id, cells)` and `appendRow(cells)` are synchronous. Inserts and appends return a `RowId`. Cell arrays must contain one or more strings. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
-- `stream()` captures edits at call time. Unedited ranges retain their bytes. Browsers get a `ReadableStream<Uint8Array>`. On Node.js, `ByteReadable` delivers `Uint8Array` chunks to async iteration, `'data'` listeners and operators such as `forEach` and `reduce`. `read()` returns `Uint8Array | null`. For text, assign to `Readable` before calling `setEncoding`.
+- `stream()` captures edits at call time. Browsers get a `ReadableStream<Uint8Array>`. On Node.js, `ByteReadable` delivers `Uint8Array` chunks to async iteration, `'data'` listeners and operators such as `forEach` and `reduce`. `read()` returns `Uint8Array | null`. For text, assign to `Readable` before calling `setEncoding`.
 - Keep the input immutable. Lookups and validations are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering.
 - Finish or cancel streams before calling `await table.close()`. Closing waits for accepted lookups, validations, saves and active input reads. New reads, edits and outputs fail once closing starts. Repeated calls return the same promise.
 
 ## Saving and file options
 
-Node’s `save(path)` snapshots the table when called, writes the entire result and leaves the table open. `close()` waits for saves already started. Await each save to catch its own errors. By default, a save writes a temporary file in the destination directory, then creates a hard link at the requested path. This requires hard links and fails if the path exists.
+Node’s `save(path)` requires a path string. Convert file URLs with `fileURLToPath` from `node:url`. Each save writes a snapshot taken at call time and leaves the table open. `close()` waits for pending saves. Await each save to catch errors. By default, `save` writes a temporary file in the destination directory and hard-links it to the requested path. This fails if hard links are unsupported or the path exists.
 
 Use `await table.save(path, { overwrite: true })` to atomically rename the completed file over the destination, including the input. Pending and later reads on the same table keep using the original bytes with the table’s edits. On Windows, replacing the input requires space for an extra copy of the original beside the destination. The table reads from that copy until `close()` removes it, even if the rename fails. Other open handles can still block replacement. A failed overwrite leaves the destination intact. Reopen the path to read the saved bytes. This replaces a symlink itself and creates a new file with mode 0600 on POSIX (subject to umask). Existing metadata is lost. A crash or failed cleanup can leave a temporary directory. Cleanup failures emit a Node warning and leave the save result unchanged.
 
@@ -231,11 +237,11 @@ try {
 }
 ```
 
-- **Default** (`strict: false`). LF and CRLF end records. Only a double quote at the exact start of a field opens a quoted field. Quotes in `12"` and ` "x"` are literal. A suffix after a closing quote and a lone CR are data. A lookup reaching EOF inside a quoted field throws `CsvSyntaxError`, a subclass of `SyntaxError`, with code `UNCLOSED_QUOTE`. Malformed UTF-8 is decoded with replacement characters. Raw streaming preserves the original bytes. In edited cells, unpaired UTF-16 surrogates become U+FFFD on export. With appended rows, the stream rejects an unclosed quote at EOF before emitting the append.
-- **Strict** (`strict: true`). Check UTF-8 and CSV syntax while locating rows, including any skipped records. Reject bare quotes, any suffix after a closing quote, and lone CR outside quotes. Reject unpaired UTF-16 surrogates in edits with `TypeError`.
-- **Both modes** preserve whitespace and embedded newlines in quotes. Doubled quotes inside quotes decode to one. An initial UTF-8 BOM is excluded from the first cell and preserved on output. A BOM-only file has zero records. If prefix deletion exposes a literal U+FEFF, output adds a BOM to protect that character. Column counts can vary.
-- **Preflight**. `await table.validate({ signal })` or `await table.validate()` strictly validates UTF-8 and this library's CSV dialect (LF or CRLF records, the configured delimiter, varying column counts allowed) over the entire original input regardless of the opening `strict` option, and returns its original row count, excluding edits. It does not certify RFC 4180 conformance, delimiter choice or column counts. It does not materialize rows or enforce `maxRowBytes`. In strict mode it extends the verified index to EOF. In default mode each call scans separately from byte zero without changing the regular index. Cancellation follows the same rules as `rows()`.
-- **Output**. Strict streams check the remaining unverified input as it is consumed. An error can arrive after earlier chunks have been delivered. If malformed input must be caught before writing, call `validate()` first and keep the input immutable. Stream checks do not advance the index.
+- **Default** (`strict: false`). Only a double quote at field start opens a quoted field. Quotes in `12"` and ` "x"`, suffixes after closing quotes and lone CR are literal. Malformed UTF-8 decodes to U+FFFD. Unpaired UTF-16 surrogates in edits become U+FFFD on output.
+- **Default output can skip parsing.** Without appends, `stream()` and `save()` can copy an unchecked tail. Replacing only row 0 of `'ok\n"bad'` with `['new']` saves `'new\n"bad'` successfully. A lookup reaching EOF inside a quoted field throws `CsvSyntaxError` (a `SyntaxError`) with code `UNCLOSED_QUOTE`. Output also checks for this before emitting appended rows.
+- **Strict** (`strict: true`). Lookups check UTF-8 and CSV syntax even in skipped rows. Bare quotes, suffixes after closing quotes and lone CR outside quotes are errors. Edits with unpaired surrogates raise `TypeError`. `stream()` and `save()` check unverified input during output without advancing the index. Both fail with `UNCLOSED_QUOTE` in the example above. A stream may deliver chunks before failing.
+- **Both modes** accept LF and CRLF records and varying column counts. Quoted fields preserve whitespace and newlines and decode doubled quotes to one. The initial UTF-8 BOM is omitted from the first cell and preserved on output. A BOM alone gives zero rows. Deleting leading rows can expose U+FEFF, so output adds a protective BOM in that case.
+- **To catch errors before writing**, run `await table.validate()` and keep the input immutable. In either mode it strictly checks UTF-8 and this library’s CSV syntax across the entire original input using the configured delimiter. It returns the original row count, ignoring edits and `maxRowBytes`. It neither materializes rows nor certifies RFC 4180 compliance, delimiter choice or column counts. Strict tables extend their index to EOF. Default tables scan separately from byte zero each time without changing the index. `validate({ signal })` supports cancellation like `rows()`.
 - **Diagnostics**. All entry points export `CsvSyntaxError` and the type `CsvErrorCode`. The first detected issue reports a zero-based original logical `rowIndex` and absolute `byteOffset` including any BOM. Codes are `BARE_QUOTE`, `AFTER_QUOTE`, `BARE_CR`, `INVALID_UTF8` and `UNCLOSED_QUOTE`. The offset identifies the offending byte (the CR for a lone CR), or the file size for an incomplete sequence or missing closing quote at EOF.
 
 ## Memory and custom sources

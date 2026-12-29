@@ -187,19 +187,27 @@ export class ReadTable {
   }
 
   /**
-   * Iterate visible rows with `rows({ start, end, signal })`. The end is
-   * exclusive. The first pull checks options and bounds. Positional bounds
-   * and bare or invalid signals cause `TypeError`. Invalid ranges cause `RangeError`.
+   * Iterate visible rows with `rows({ start, end, signal })`. Captures the
+   * bounds (end exclusive) and signal at call time. The first pull rejects
+   * extra arguments, malformed options and invalid signals with `TypeError`,
+   * and invalid bounds with `RangeError`.
    * EOF ends iteration even if `start` is beyond it. On editable tables,
    * replacements between pulls are allowed. Structural edits invalidate
    * the iterator.
    */
-  // Structural edits invalidate positions between pulls. Replacements are safe.
-  async *rows(options: RowRange = {}): AsyncGenerator<Row, void> {
-    const hint = 'pass rows({ start, end }) or rows({ signal })'
-    if (typeof arguments[1] === 'number' || typeof arguments[1] === 'string') throw TypeError(hint)
-    const signal = readSignal(options, arguments[1], hint)
-    const { start = 0, end } = options
+  rows(options: RowRange = {}): AsyncGenerator<Row, void> {
+    try {
+      const hint = 'pass rows({ start, end }) or rows({ signal })'
+      if (arguments.length > 1) throw TypeError(hint)
+      const signal = readSignal(options, undefined, hint)
+      return this.iterate(options.start, options.end, signal)
+    } catch (error) {
+      // Even a throwing option getter must fail on the first pull.
+      return (async function* () { throw error })()
+    }
+  }
+
+  private async *iterate(start = 0, end?: number, signal?: AbortSignal) {
     this.check()
     if (!validIndex(start) || (end !== undefined && !validIndex(end, start)))
       throw RangeError(`Invalid row range (start=${describe(start)}, end=${describe(end)}): ` +

@@ -79,6 +79,19 @@ test('wide edits preserve every empty cell, including trailing cells and an empt
   await Promise.all([t.close(), copy.close()])
 })
 
+test('default TSV output preserves original bytes by row and re-encodes every replacement cell', async t => {
+  const bytes = Buffer.from([0xff, 9, 49, 10])
+  const csv = table(bytes, { delimiter: '\t' })
+  t.after(() => csv.close())
+  const { id, cells } = await csv.getRow(0)
+  assert.deepEqual(cells, ['\ufffd', '1'])
+  assert.deepEqual(await buffer(csv.stream()), bytes)
+  cells[1] = '2'
+  csv.replaceRow(id, cells)
+  assert.deepEqual(await buffer(csv.stream()), Buffer.from([0xef, 0xbf, 0xbd, 9, 50, 10]))
+  await assert.rejects(csv.validate(), { code: 'INVALID_UTF8', rowIndex: 0, byteOffset: 0 })
+})
+
 test('source row limit protects allocation and supplies an editable original ID',async()=>{
   const {RowTooLargeError}=await import('lazy-csv')
   const huge='\uFEFF"'+('猫\n'.repeat(300000))+'"\r\n'
@@ -459,7 +472,8 @@ test('a cell getter closing the table prevents pending edits from committing', a
 test('index allocation at slot and stride boundaries with recent rows', async () => {
   for (const recentRows of [0, 1, 3]) {
     const min = 24 * (recentRows + 1)
-    assert.throws(() => table('x', { recentRows, indexBudgetBytes: min - 1 }), RangeError)
+    assert.throws(() => table('x', { recentRows, indexBudgetBytes: min - 1 }),
+      { name: 'RangeError', message: new RegExp(`indexBudgetBytes.*${min} bytes`) })
     for (const indexBudgetBytes of [min, min + 23, min + 24, 65536]) {
       for (const size of [0, 1, 63, 64, 65, 127, 128, 129]) {
         const t = table('\n'.repeat(size), { recentRows, indexBudgetBytes, strict: true })
