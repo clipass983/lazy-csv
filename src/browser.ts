@@ -8,11 +8,12 @@ export {
   type Options, type Source, type RowId, type Row, type RowRange
 } from './read.js'
 
-/** Browser table over a Blob or custom `Source`. See `openBlob`. */
+/** Editable browser table. Use `openBlob` for a File or Blob, or pass a `Source` to the constructor. */
 export class LazyTable extends TableCore {
   /**
    * Stream the edited result as bytes, pulled on demand. Captures a snapshot
-   * at call time; unedited ranges keep their original bytes.
+   * at call time. Unedited ranges keep their original bytes. Finish or
+   * cancel the stream before closing the table.
    */
   stream(): ReadableStream<Uint8Array> {
     const iterator = this.chunks()
@@ -30,9 +31,8 @@ export class LazyTable extends TableCore {
 }
 
 /**
- * Open a File or Blob as a table. Returns immediately and reads no data
- * until the first row access. The delimiter is not detected from the file
- * name: pass `{ delimiter: '\t' }` for TSV. Call `close()` when done.
+ * Return an editable table over a File or Blob immediately, without reading
+ * bytes. Pass `{ delimiter: '\t' }` for TSV. Await `close()` when done.
  */
 export function openBlob(blob: Blob, options?: Options): LazyTable {
   return new LazyTable(new BlobSource(blob), options)

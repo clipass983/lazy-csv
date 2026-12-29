@@ -1,17 +1,13 @@
 # Changelog
 
 ## Unreleased
-- When both the `withCsv` callback and `close()` fail, `withCsv` rejects with an `AggregateError` containing the callback error first and the close error second. Single failures pass through unchanged.
-- Both READMEs explain how concurrent overwrites of the same path can leave an older snapshot on disk and show how to await saves in sequence.
-- After a successful `validate()`, the extra 1 MiB validation block is released when it cannot be reused, instead of staying resident until close.
-- `rows` rejects a numeric second argument with guidance to use `rows({ start, end })`. It, `getRow` and `validate` also reject an AbortSignal immediately after the options argument. Pass `{ signal }` in the options slot.
-- Both READMEs show when `recentRows: 1` saves rescanning and how it affects the index budget.
-- `readRows` copies the positions array at call time, and Node.js captures file options before opening the file, so mutating either while a read is starting no longer changes the request.
-- `rows`, `getRow` and `validate` reject malformed options and invalid signals with `TypeError`. Pass a range as `rows({ start, end })` and cancellation as `{ signal }`.
-- `lazy-csv/read` now includes `readRow` and `readRows` for File or Blob input, with automatic close even on error.
-- Unclosed quoted fields now report `CsvSyntaxError` with code `UNCLOSED_QUOTE`, original row and EOF byte offset in default mode too. Existing `SyntaxError` catches still work.
-- Document the Node.js TypeScript prerequisite and how to spot misspelled delimiter options. Clarify the first last-row lookup in the Japanese README.
-- Add a read-only entry point, `lazy-csv/read`: `openBlob` and `ReadTable` give lazy indexed reads, `rows`, `validate`, `stats` and `close` without loading the editor or stream writer (about 29% less gzip than the browser entry). The package now declares `sideEffects: false`.
+- Add `lazy-csv/read` for File or Blob input. `openBlob` returns a `ReadTable` with `getRow`, `rows`, `validate`, `stats` and `close` without loading the editor or stream writer. The entry also exports `readRow` and `readRows`, which close their table even on error. The package now declares `sideEffects: false`.
+- `readRows` copies the positions array at call time on all three entries. Node.js captures file options before opening the file.
+- `getRow`, `rows` and `validate` reject malformed options, invalid signals and a bare `AbortSignal` in or immediately after the options slot with `TypeError`. Use `{ signal }`. On the first pull, `rows` also rejects a numeric second argument. Use `rows({ start, end })`.
+- Even in default mode, an unclosed quoted field detected at EOF now reports `CsvSyntaxError` with code `UNCLOSED_QUOTE`, the original row index and the input size as the byte offset. Existing `SyntaxError` catches still work.
+- After successful validation, `validate()` retains its extra block only for default-mode inputs of at most 1 MiB. This block is used when `cacheBytes` is at least 4 KiB and below 1 MiB.
+- If both the `withCsv` callback and `close()` fail, `withCsv` rejects with an `AggregateError`. Its `errors` list contains the callback error first and the close error second. The callback error is also the `cause`. Single failures pass through unchanged.
+- Align both READMEs and declaration comments on entry points, row IDs, cancellation, validation and `stats()`. Document the Node.js TypeScript prerequisite, delimiter typos, the initial scan and the index cost of `recentRows: 1`. The standalone overwrite example awaits each save to prevent an older snapshot from winning.
 
 ## 0.5.1
 - `ByteReadable.setEncoding` is now a type error, so byte chunks cannot silently become strings. Widen to `Readable` for text.

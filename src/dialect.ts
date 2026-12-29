@@ -11,8 +11,10 @@ const BadQuote = Record + 1, BadSuffix = Record + 2, BadCR = Record + 3, BadUtf8
 export type CsvErrorCode = 'BARE_QUOTE' | 'AFTER_QUOTE' | 'BARE_CR' | 'INVALID_UTF8' | 'UNCLOSED_QUOTE'
 
 /**
- * CSV syntax or UTF-8 validation failure. `rowIndex` is the zero-based original logical
- * row and `byteOffset` the absolute byte offset, including any BOM.
+ * CSV syntax or UTF-8 validation failure. `rowIndex` is the zero-based original
+ * logical row. `byteOffset` counts from byte zero including any BOM. An
+ * unclosed quoted field at EOF reports `UNCLOSED_QUOTE` at the input size
+ * even during a default-mode lookup.
  */
 export class CsvSyntaxError extends SyntaxError {
   constructor(readonly code: CsvErrorCode, readonly rowIndex: number, readonly byteOffset: number) {

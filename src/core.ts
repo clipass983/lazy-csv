@@ -4,43 +4,63 @@ import { Locator, parse } from './csv.js'
 import type { Edits, RowId } from './edits.js'
 export type { RowId, Source }
 
-/** Options shared by the Node.js and browser entry points. */
+/**
+ * Table options shared by all three entry points. Use nonnegative safe
+ * integers for byte sizes and counts. Unknown keys are ignored at runtime.
+ */
 export interface Options {
   /**
    * Field delimiter: a tab or one printable ASCII character other than `"`.
    * Defaults to `','`. It is never detected from the filename or content,
-   * so TSV input needs `{ delimiter: '\t' }`; without it, lines can read as one cell.
+   * so TSV input needs `{ delimiter: '\t' }`. Without it, lines can read as one cell.
    */
   delimiter?: string
-  /** Reject malformed CSV syntax and UTF-8 while scanning. Default `false`. */
+  /**
+   * Check CSV syntax and UTF-8 while scanning, including skipped rows.
+   * Default `false`. An unclosed quoted field at EOF fails in either mode
+   * during row lookup. `validate()` always checks the original input strictly.
+   */
   strict?: boolean
-  /** Byte budget for the resident sparse index. Default 8388608 (8 MiB). */
+  /**
+   * Byte budget for the resident index arrays. Default 8388608 (8 MiB).
+   * Minimum 24 bytes plus 24 bytes per requested `recentRows` slot.
+   */
   indexBudgetBytes?: number
   /**
    * Size of one cached input block. Must be positive. Default 65536.
    * The cache holds up to 16 blocks totaling at most 1 MiB, or a single
-   * larger block; below 4 KiB it holds one block. For values from 4 KiB
-   * to below 1 MiB, `validate()` caches one additional 1 MiB block.
+   * larger block. Below 4 KiB it holds one block. From 4 KiB to below
+   * 1 MiB, `validate()` can use an extra block of up to 1 MiB. A successful
+   * validation keeps it only if `strict` is false and the input fits in it.
    */
   cacheBytes?: number
   /**
-   * Number of slots remembering the byte positions (start and end) of
-   * recently read rows, not their decoded cells. Default 0. Each slot
-   * reserves 24 bytes of `indexBudgetBytes`.
+   * Slots for original row byte ranges. Default 0. Each requested slot
+   * reserves 24 bytes of `indexBudgetBytes`. Use 1 for repeated lookups of
+   * the same row. A hit skips the boundary scan. Cells are decoded on demand.
    */
   recentRows?: number
-  /** Reject original rows larger than this many bytes in `getRow` and `rows`. */
+  /**
+   * Maximum original row size to decode, including any file BOM and line
+   * ending. Defaults to `Number.MAX_SAFE_INTEGER`. Larger rows raise
+   * `RowTooLargeError` on access. Scanning, `validate()`, edits by ID and
+   * output do not require decoding the row.
+   */
   maxRowBytes?: number
 }
 
 /** One row: its stable ID and decoded cells. */
 export interface Row {
-  /** Pass back to the same table for ID-based edits. Do not clone. */
+  /** On an editable table, pass the original ID object back for edits. */
   id: RowId
+  /** Decoded values. Mutating this array does not edit the table. */
   cells: string[]
 }
 
-/** Range for `rows()`. Positions are zero-based and include the header. */
+/**
+ * Range for `rows()`. Positions are zero-based and include the header.
+ * Use nonnegative safe integers with `start <= end`.
+ */
 export interface RowRange {
   /** First position. Default 0. */
   start?: number
@@ -51,8 +71,9 @@ export interface RowRange {
 }
 
 /**
- * An original row exceeded `maxRowBytes`. Its `id` can still be used to
- * replace or delete the row, and later rows remain accessible.
+ * An original row's size (`bytes`) exceeded `maxRowBytes` (`limit`).
+ * Later rows remain accessible. Only the open editable table that issued
+ * `id` can use it to replace or delete the row.
  */
 export class RowTooLargeError extends RangeError {
   constructor(readonly id: RowId, readonly bytes: number, readonly limit: number) {
@@ -129,7 +150,12 @@ export class ReadTable {
     this.locator = new Locator(this.reader, size, indexBudgetBytes, recentRows, this.dialect)
   }
 
-  /** Read and index counters: reads, bytes read/scanned, indexed rows and index bytes. */
+  /**
+   * Snapshot of source I/O (`reads`, `bytesRead`), original input indexed
+   * (`indexedBytes`, `indexedRows`), bytes scanned for lookup and validation
+   * including rescans (`parsedBytes`), recent-row hits (`hits`), checkpoint
+   * spacing in bytes (`stride`) and resident index array size (`indexBytes`).
+   */
   stats() {
     const { reads, bytesRead } = this.reader
     return { reads, bytesRead, ...this.locator.stats() }
@@ -140,9 +166,10 @@ export class ReadTable {
   }
 
   /**
-   * Read the row at zero-based position `n` (the header is row 0), after edits.
-   * Rejects with `RangeError` when `n` is past the last row. Cancellation is
-   * cooperative: it cannot interrupt an in-flight read or synchronous parsing.
+   * Read `{ id, cells }` at zero-based position `n` after any edits, counting
+   * the header. Invalid or missing positions reject with `RangeError`.
+   * Pass `{ signal }` for cooperative cancellation. Bare or invalid signals
+   * cause `TypeError`. Aborting cannot interrupt a pending read or synchronous work.
    */
   async getRow(n: number, options: { signal?: AbortSignal } = {}): Promise<Row> {
     const signal = readSignal(options, arguments[2])
@@ -153,9 +180,12 @@ export class ReadTable {
   }
 
   /**
-   * Lazily iterate rows in a range. Replacements between pulls are allowed;
-   * insert, append or delete invalidates the iterator. Reaching the end of
-   * the table ends iteration, even when `start` is beyond it.
+   * Iterate visible rows with `rows({ start, end, signal })`. The end is
+   * exclusive. The first pull checks options and bounds. Positional bounds
+   * and bare or invalid signals cause `TypeError`. Invalid ranges cause `RangeError`.
+   * EOF ends iteration even if `start` is beyond it. On editable tables,
+   * replacements between pulls are allowed. Structural edits invalidate
+   * the iterator.
    */
   // Structural edits invalidate positions between pulls. Replacements are safe.
   async *rows(options: RowRange = {}): AsyncGenerator<Row, void> {
@@ -189,8 +219,10 @@ export class ReadTable {
    * CSV dialect (LF or CRLF records, the configured delimiter, varying
    * column counts allowed), regardless of the `strict` option. Returns
    * the original row count. This does not certify RFC 4180 conformance,
-   * delimiter choice or column counts. Edits are not included and rows
-   * are not materialized.
+   * delimiter choice or column counts. Scans without materializing rows,
+   * ignoring edits and `maxRowBytes`. Strict tables extend their index to
+   * EOF. Other tables scan separately on each call. Pass `{ signal }` for
+   * cooperative cancellation. Bare or invalid signals cause `TypeError`.
    */
   // Always strict, even on a loose table. Counts original rows.
   async validate(options: { signal?: AbortSignal } = {}): Promise<number> {
@@ -257,8 +289,9 @@ export class ReadTable {
   protected outputs = new Set<Promise<void>>()
 
   /**
-   * Wait for accepted row requests and started saves, then release the input.
-   * Finish or cancel streams first. Later reads and edits reject.
+   * Wait for queued lookups, validations, started saves and active reads,
+   * then close the source. Finish or cancel any streams first. Repeated
+   * calls return the same promise. New reads and edits fail once closing starts.
    */
   close(): Promise<void> {
     return this.closing ??= Promise.allSettled([this.queue, ...this.outputs]).then(() => this.reader.close())

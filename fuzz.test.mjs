@@ -89,6 +89,47 @@ test('seeded 5000 mixed operations against a flat array and serialized bytes',as
   await assert.rejects(t.getRow(rows.length),RangeError)
 })
 
+test('positional edits capture a reusable cell array before looking up the row', async () => {
+  const { openBlob } = await import('lazy-csv/browser')
+  const pick = random(0x4ce17b2d)
+  const input = 'a\nb\nc\n'
+  for (const table of [memory(input, { cacheBytes: 1 }), openBlob(new Blob([input]))]) {
+    const model = await Array.fromAsync(table.rows())
+    const cells = ['']
+    for (let step = 0; step < 64; step++) {
+      const i = pick(model.length)
+      cells[0] = 'row' + step
+      const requested = cells.slice()
+      const insert = pick(2)
+      const pending = insert ? table.insertBeforeAt(i, cells) : table.replaceRowAt(i, cells)
+      cells[0] = 'next request'
+      if (insert) model.splice(i, 0, { id: await pending, cells: requested })
+      else {
+        await pending
+        model[i].cells = requested
+      }
+      assert.deepEqual(await table.getRow(i), model[i])
+      if (step % 3 === 2 && model.length > 1) {
+        const [removed] = model.splice(pick(model.length), 1)
+        table.deleteRow(removed.id)
+      }
+    }
+    assert.deepEqual(await Array.fromAsync(table.rows()), model)
+    assert.equal(String(await buffer(table.stream())), model.map(r => r.cells[0] + '\n').join(''))
+    await table.close()
+  }
+})
+
+test('close during positional lookup prevents a prepared edit from committing', async () => {
+  for (const method of ['insertBeforeAt', 'replaceRowAt']) {
+    const table = memory('original')
+    const pending = table[method](0, ['changed'])
+    const closing = table.close()
+    await assert.rejects(pending, /Closed table/)
+    await closing
+  }
+})
+
 test('short reads, transient failure and invalid responses do not poison the frontier',async()=>{
   const bytes=Buffer.from('one\ntwo\nthree')
   for(const bad of [()=>{throw Error('I/O')},()=>new Uint8Array(),()=>new Uint8Array(99)]) {

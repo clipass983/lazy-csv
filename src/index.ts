@@ -60,19 +60,18 @@ interface ByteMembers {
 }
 
 /**
- * Node.js `Readable` whose chunks are `Uint8Array`, as returned by
- * `stream()`: async iteration, `read()` and `'data'` listeners all see
- * bytes. It is assignable to `Readable`; widen to `Readable` first for
- * text chunks or APIs that need the plain type.
+ * Node.js byte stream returned by `stream()`. Async iteration and `'data'`
+ * listeners receive `Uint8Array`. `read()` returns `Uint8Array | null`.
+ * Assign to `Readable` before calling `setEncoding` for text chunks.
  */
 export type ByteReadable = Omit<Readable, keyof ByteMembers> & ByteMembers
 
-/** Node.js file options: the shared `Options` plus file-change detection. */
+/** Shared `Options` plus file-change detection for Node.js path functions. */
 export type FileOptions = Options & {
   /**
    * After each file read, reject if the open file's size or modification
-   * time changed since opening. Off by default; cached reads and same-size,
-   * same-mtime changes can go undetected. Keep the input immutable.
+   * time changed since opening. Off by default. Cached reads, path replacements
+   * and same-size, same-mtime changes can go undetected. Keep the input immutable.
    */
   checkFileChanges?: boolean
 }
@@ -83,7 +82,7 @@ function cleanup(dir: string) {
   return rm(dir, { recursive: true, force: true }).catch(error => process.emitWarning(error))
 }
 
-/** Node.js table over a file or custom `Source`. See `openCsv` and `withCsv`. */
+/** Editable Node.js table. Use `openCsv` or `withCsv` for a path, or pass a `Source` to the constructor. */
 export class LazyTable extends TableCore {
   /** Close the table on scope exit with `await using`. Finish streams first. */
   [Symbol.asyncDispose]() {
@@ -92,11 +91,12 @@ export class LazyTable extends TableCore {
 
   /**
    * Write the edited result to `path`, snapshotting the table at call time.
-   * The table stays open; await each save to catch its own errors.
-   * By default an existing destination fails with `EEXIST`. With
-   * `{ overwrite: true }` the completed file atomically replaces the
-   * destination, including the input file; existing metadata is not kept.
-   * For the same path, await each overwrite before starting the next one.
+   * The table stays open. Await each save to catch its own errors.
+   * The default requires hard links and fails with `EEXIST` if the path
+   * exists. With `{ overwrite: true }` the completed file atomically replaces
+   * the destination, including the input file. Existing metadata is lost.
+   * The last successful rename determines the contents. For the same path,
+   * await each overwrite before starting the next one.
    */
   async save(path: string, options: { overwrite?: boolean } = {}): Promise<void> {
     checkOptions(options, typeof options === 'boolean' ? 'pass { overwrite: true } instead' : 'pass { overwrite }', 'save options')
@@ -129,8 +129,9 @@ export class LazyTable extends TableCore {
   }
 
   /**
-   * Stream the edited result as Uint8Array chunks. Captures a snapshot at call time;
-   * unedited ranges keep their original bytes.
+   * Stream a snapshot taken at call time as `Uint8Array` chunks. Unedited
+   * ranges keep their original bytes. Finish or destroy the stream before
+   * closing the table.
    */
   stream(): ByteReadable {
     return Readable.from(this.chunks(), { objectMode: false }) as ByteReadable
@@ -138,10 +139,10 @@ export class LazyTable extends TableCore {
 }
 
 /**
- * Open a CSV/TSV file as a table. Reads no data until the first row access.
- * The delimiter is not detected from the filename: pass
- * `{ delimiter: '\t' }` for TSV. You close the table yourself, or use
- * `withCsv`. Directory paths reject with `EISDIR`.
+ * Open a CSV/TSV file as an editable table. Options are captured before
+ * opening. Only file metadata is read at open time. Pass `{ delimiter: '\t' }`
+ * for TSV. Await `close()` when done, or use `withCsv`. Directory paths
+ * reject with `EISDIR`.
  */
 export async function openCsv(path: string, options?: FileOptions) {
   if (options !== undefined) {
@@ -236,9 +237,10 @@ export async function openCsv(path: string, options?: FileOptions) {
 
 /**
  * Open a file, run `run(table)`, and close the table even if it throws.
- * Returns what `run` returns. Await all I/O inside `run`.
+ * Resolves to the callback's result. Await all I/O inside `run`.
  * If both `run` and `close()` fail, rejects with an `AggregateError`
- * containing both errors in that order. A single failure passes through unchanged.
+ * whose `errors` are in that order and whose `cause` is the callback error.
+ * A single failure passes through unchanged.
  */
 export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Promise<T>, options?: FileOptions) {
   const table = await openCsv(path, options)
@@ -258,16 +260,22 @@ export async function withCsv<T>(path: string, run: (table: LazyTable) => T | Pr
 }
 
 /**
- * Read the cells of several zero-based positions (header included), in
- * request order including duplicates, sharing one index. One missing row
- * rejects the whole call with `RangeError`.
+ * Read cells from a file using one index. Copies the positions array and
+ * captures file options before opening. Preserves order and duplicates.
+ * Positions are zero-based and include the header. An invalid or missing
+ * position rejects the whole call with `RangeError`. Passing a non-array
+ * rejects with `TypeError`. Closes the table even on failure.
  */
 export async function readRows(path: string, positions: readonly number[], options?: FileOptions) {
   const request = copyPositions(positions)
   return withCsv(path, table => collectRows(table, request), options)
 }
 
-/** Read the cells of one zero-based position (header included). */
+/**
+ * Read one row's cells from a file and close the table even on failure.
+ * Positions are zero-based and include the header. Invalid or missing
+ * positions reject with `RangeError`.
+ */
 export async function readRow(path: string, n: number, options?: FileOptions) {
   return (await readRows(path, [n], options))[0]
 }

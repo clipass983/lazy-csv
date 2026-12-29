@@ -6,8 +6,10 @@ declare class IssuedRow {
 }
 
 /**
- * Stable identity of one row, issued by `getRow`, `rows` or an insert.
- * Pass the same object back to the same table; do not clone it.
+ * An original row has its zero-based source `index` and byte range
+ * `[start, end)`. Inserted and appended rows have an `added` serial number.
+ * These values stay fixed when positions change. For edits, pass the
+ * issued object back to the same table. Copies and deleted IDs are invalid.
  */
 export type RowId = IssuedRow & (Readonly<Span> | Readonly<{ added: number }>)
 type Added = { id: RowId; cells: string[]; group: Group | undefined; block: Block }

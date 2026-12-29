@@ -1,12 +1,16 @@
 // Source bytes must stay immutable. Short reads are valid.
 /**
- * Custom immutable input for `new LazyTable(source, options)`.
+ * Custom immutable input for `new LazyTable(source, options)` or the
+ * read-only `new ReadTable(source, options)` from `lazy-csv/read`.
  * Reads must support independent positional access for concurrent use.
  */
 export interface Source {
   /** Total size in bytes, a nonnegative safe integer. Must not change. */
   size: number
-  /** Return up to `length` bytes starting at `offset`. Short reads are retried. */
+  /**
+   * Return 1 to `length` bytes starting at `offset`. Short reads are retried.
+   * Empty or oversized responses fail the read.
+   */
   read(offset: number, length: number): Promise<Uint8Array>
   /** Release the input. Called by the table's `close()`. */
   close?(): Promise<void>

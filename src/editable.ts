@@ -34,29 +34,45 @@ export class TableCore extends ReadTable {
       if (this.dialect.strict && /[\uD800-\uDFFF]/u.test(cell)) throw TypeError('Unpaired surrogate in cell')
       values[i] = cell
     }
-    // Cell getters can call close() during the copy.
-    this.check()
     return values
   }
 
-  /** Replace the row currently at position `n`. Await each positional edit in order. */
-  async replaceRowAt<T extends readonly string[]>(n: number, cells: Cells<T>) {
-    this.replaceRow((await this.getRow(n)).id, cells as readonly string[])
+  // Check again before committing. close() can run in a cell getter or during getRow().
+  private commitReplacement(id: RowId, cells: string[]) {
+    this.check()
+    this.edits.change(id, cells)
   }
 
-  /** Delete the row currently at position `n`. Await each positional edit in order. */
+  private commitInsertion(anchor: RowId | undefined, cells: string[]) {
+    this.check()
+    const added = this.edits.insert(anchor, cells)
+    this.revision++
+    return added
+  }
+
+  /** Replace the row at zero-based position `n` via `getRow`. Await positional edits in order. */
+  async replaceRowAt<T extends readonly string[]>(n: number, cells: Cells<T>) {
+    const values = this.copy(cells)
+    this.commitReplacement((await this.getRow(n)).id, values)
+  }
+
+  /** Delete the row at zero-based position `n` via `getRow`. Await positional edits in order. */
   async deleteRowAt(n: number) {
     this.deleteRow((await this.getRow(n)).id)
   }
 
-  /** Insert a row before the row currently at position `n`. Returns the new row's ID. */
+  /**
+   * Insert before the existing row at zero-based position `n` via `getRow`.
+   * Await positional edits in order. Resolves to the new ID. Use `appendRow` at EOF.
+   */
   async insertBeforeAt<T extends readonly string[]>(n: number, cells: Cells<T>) {
-    return this.insertBefore((await this.getRow(n)).id, cells as readonly string[])
+    const values = this.copy(cells)
+    return this.commitInsertion((await this.getRow(n)).id, values)
   }
 
   /** Replace the row with this ID, wherever it has shifted. Synchronous. */
   replaceRow<T extends readonly string[]>(id: RowId, cells: Cells<T>) {
-    this.edits.change(id, this.copy(cells as readonly string[]))
+    this.commitReplacement(id, this.copy(cells))
   }
 
   /** Delete the row with this ID, wherever it has shifted. Synchronous. */
@@ -70,16 +86,12 @@ export class TableCore extends ReadTable {
   insertBefore<T extends readonly string[]>(id: RowId, cells: Cells<T>): RowId {
     this.check()
     if (!id) throw TypeError('Expected row ID')
-    const added = this.edits.insert(id, this.copy(cells as readonly string[]))
-    this.revision++
-    return added
+    return this.commitInsertion(id, this.copy(cells))
   }
 
-  /** Append a row at the end, including on an empty file. Returns the new row's ID. */
+  /** Append synchronously without reading the input, even if empty. Returns the new row's ID. */
   appendRow<T extends readonly string[]>(cells: Cells<T>): RowId {
-    const added = this.edits.insert(undefined, this.copy(cells as readonly string[]))
-    this.revision++
-    return added
+    return this.commitInsertion(undefined, this.copy(cells))
   }
 
   protected chunks(): AsyncGenerator<Uint8Array, void> {
