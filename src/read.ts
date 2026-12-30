@@ -14,6 +14,9 @@ export function openBlob(blob: BlobInput, options?: Options): ReadTable {
 }
 
 /**
+ * If malformed CSV is encountered before EOF confirms a missing row,
+ * `CsvSyntaxError` can take precedence over `RangeError`.
+ *
  * Read cells from a File or Blob using one index. Copies the positions
  * array at call time and preserves order and duplicates. Positions are
  * zero-based and include the header. An invalid or missing position rejects
@@ -39,6 +42,8 @@ export async function readRows(blob: BlobInput, positions: readonly number[], op
  * Read one row's cells from a File or Blob and close the table even on
  * failure. Positions are zero-based and include the header. Invalid or
  * missing positions reject with `RangeError`. Pass `{ signal }` to cancel the read.
+ * If the scan detects malformed CSV before confirming the row is past EOF,
+ * it rejects with `CsvSyntaxError` first.
  */
 export async function readRow(blob: BlobInput, n: number, options?: ReadOptions) {
   checkArgs(arguments.length)

@@ -982,3 +982,19 @@ test('two recent slots retain alternating rows with the same remainder', async (
   }
   assert.ok(await reads(2)<=await reads(0))
 })
+
+test('rows rejects IDs and next rejects misplaced ranges and arrays',async()=>{
+  const t=table('abcd\nx\n')
+  const {id}=await t.getRow(1)
+  for(const value of [id,t.appendRow(['y'])])
+    await assert.rejects(t.rows(value).next(),TypeError)
+  for(const value of [{start:1},[]])
+    await assert.rejects(t.rows().next(value),TypeError)
+  await t.close()
+})
+
+test('readRow can encounter malformed CSV before establishing EOF',async()=>{
+  const {readRow,CsvSyntaxError}=await import('lazy-csv/read')
+  await assert.rejects(readRow(new Blob(['"oops']),9,{strict:true}),CsvSyntaxError)
+  await assert.rejects(readRow(new Blob(['ok']),9,{strict:true}),RangeError)
+})

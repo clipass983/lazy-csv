@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Reject row IDs passed to `rows()` and diagnose misplaced options and arrays in `next()` types.
+- Export Node `ReadOptions` and clarify syntax error precedence for `readRow` and `readRows`.
 - Resolve Windows drive-relative save destinations against the drive’s working directory.
 - Compare nanosecond modification times in `checkFileChanges`.
 - Reject extra string arguments to edits with a `TypeError` before changing rows.

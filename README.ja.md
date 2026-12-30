@@ -41,7 +41,7 @@ TypeScript で Node.js 入口（`lazy-csv`）を使うには `@types/node` が�
 
 - `await readRow(input, n, options?)` は 1 行のセルを `string[]` で返します。
 - `await readRows(input, positions, options?)` は `string[][]` を返します。行番号の配列（`readonly number[]`）を呼び出し時にコピーし、索引を共有して重複も含めて指定順に返します。配列以外を渡すと `TypeError` になります。
-- どちらも第 3 引数の設定に `signal` を指定でき、エラー時を含めてテーブルを自動で閉じます。無効な行番号や範囲外の行があれば、呼び出し全体が `RangeError` で失敗します。
+- どちらも第 3 引数の設定に `signal` を指定でき、エラー時を含めてテーブルを自動で閉じます。無効な行番号や範囲外の行があれば、呼び出し全体が `RangeError` で失敗します。 ただし、範囲外と確定する前に走査中の CSV に構文エラーを検出すると、先に `CsvSyntaxError` が発生します。
 
 設定は `{ delimiter: '\t' }` のようにオブジェクトで渡します。タブ文字列だけでは `TypeError` になります。`strict`、`checkFileChanges`、`overwrite` は真偽値です。
 
@@ -179,7 +179,7 @@ try {
 - 最初の取得から反復が始まります。取得の合間に置換できますが、挿入・追記・削除をすると、指定範囲の最終行を取得した直後でも次の `next()` で例外が出ます。必要な位置から再開してください。途中終了には `break` を使います。
 - `maxRowBytes` の既定値は `Number.MAX_SAFE_INTEGER` です。`getRow` と `rows` は元行のデコード用に行全体の領域を確保する前に、行番号 0 の先頭 BOM と各行の終端 LF または CRLF を含めてバイト長を確認します。超過時は `RowTooLargeError`（`id`、`bytes`、`limit` を持つ `RangeError`）が発生し、その反復は終了します。後続行は取得できます。例外の `id` で該当行の置換や削除ができるのは、発行元の編集可能なテーブルが開いている間だけです。単発の読み取りや行番号による編集も `getRow` を使うため、この制限を受けます。編集済みセル、キャッシュ、出力、メモリ使用量全体は対象外です。
 
-`maxRowBytes` 超過と範囲外の行番号を区別するには、`error instanceof RangeError` より**先に** `error instanceof RowTooLargeError` を判定してください。上限超過では両方が真になります。無効な行番号や範囲外の指定では通常の `RangeError` が発生します。
+`maxRowBytes` 超過と範囲外の行番号を区別するには、`error instanceof RangeError` より**先に** `error instanceof RowTooLargeError` を判定してください。上限超過では両方が真になります。無効な行番号や、範囲外と確定した行番号では通常の `RangeError` が発生します。
 
 ## キャンセル
 
@@ -187,9 +187,9 @@ try {
 
 テーブルでは `getRow(n, { signal })`、`rows({ start, end, signal })`、`validate({ signal })` を使います。不正な設定（`null` や配列など）や無効なシグナル、設定の位置に直接渡したシグナルは `TypeError` になります。`rows` は第 2 引数以降があれば `undefined` でも `TypeError` です。空範囲でも引数エラーや中断は最初の `next()` で通知されます。
 
-`table.rows({ signal }).next()` のように指定してください。`next()` にシグナルや `signal` キーを持つオブジェクトを渡すと `TypeError` になり、反復が終了します。取得の合間に中断するには、最初に指定したシグナルを中断します。指定範囲の終了を返す直前にも中断を確認します。
+`table.rows({ signal }).next()` のように指定してください。`next()` に配列、シグナル、または `start`、`end`、`signal` などの設定キーを持つオブジェクトを渡すと `TypeError` になり、反復が終了します。取得の合間に中断するには、最初に指定したシグナルを中断します。指定範囲の終了を返す直前にも中断を確認します。
 
-JavaScript で `getRow(0, {}, { signal })` や `validate({}, signal)` と書くと、読み込み前に `TypeError` になります。テーブルのコンストラクター、`openCsv`、`openBlob`、`withCsv`、編集メソッド、`stream`、`save` でも、余分な引数にシグナルや `signal` キーを持つオブジェクトを渡すと `TypeError` になります。これらの操作は `signal` オプションに対応していません。設定オブジェクト内の未知のキーは従来どおり無視します。
+JavaScript で `getRow(0, {}, { signal })` や `validate({}, signal)` と書くと、読み込み前に `TypeError` になります。テーブルのコンストラクター、`openCsv`、`openBlob`、`withCsv`、編集メソッド、`stream`、`save` でも、余分な引数に配列、シグナル、または `start`、`end`、`signal` などの設定キーを持つオブジェクトを渡すと `TypeError` になります。これらの操作は `signal` オプションに対応していません。設定オブジェクト内の未知のキーは従来どおり無視します。
 
 順番待ちの終了時と読み込み・行処理の合間に中断を確認し、検出時は `signal.reason` で拒否します。順番待ちや進行中の読み込み・同期解析は中断できません。再試行時は新しいシグナルを使うか省略します。確定済みの行境界は索引に残りますが、未完の行は再走査が必要な場合があります。
 

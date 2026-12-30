@@ -73,10 +73,14 @@ export interface RowRange {
   signal?: AbortSignal
 }
 
+type NextValue<T> = T extends readonly unknown[] | AbortSignal ? never :
+  T extends object ? Extract<keyof Options | keyof RowRange | 'checkFileChanges' | 'overwrite' | 'added', keyof T> extends never
+    ? T : never : T
+
 /** Async generator returned by `rows({ signal })`. Call `next()` to pull each row. */
 export interface RowIterator extends AsyncGenerator<Row, void> {
   /** Ordinary generator inputs are ignored. Pass cancellation options to `rows`. */
-  next<T>(...args: [] | [value: T extends AbortSignal ? never : 'signal' extends keyof T ? never : T]):
+  next<T>(...args: [] | [value: NextValue<T>]):
     Promise<IteratorResult<Row, void>>
 }
 
@@ -213,7 +217,8 @@ export class ReadTable {
    * bounds (end exclusive) and signal at call time. The first pull rejects
    * extra arguments, malformed options and invalid signals with `TypeError`,
    * and invalid bounds with `RangeError`. Pass the signal to `rows`.
-   * Calling `next(signal)` or `next({ signal })` rejects with `TypeError`.
+   * Passing a row ID to `rows` or an array, signal or options object to
+   * `next` rejects with `TypeError`.
    * EOF ends iteration even if `start` is beyond it. On editable tables,
    * replacements between pulls are allowed. Structural edits invalidate
    * the iterator.
@@ -223,6 +228,8 @@ export class ReadTable {
       const hint = 'pass rows({ start, end }) or rows({ signal })'
       if (arguments.length > 1) throw TypeError(hint)
       const signal = readSignal(options, hint)
+      if ('added' in options || 'index' in options && 'start' in options && 'end' in options)
+        throw TypeError(hint)
       const iterator = this.iterate(options.start, options.end, signal)
       // A generator cannot see the first next(value). Queue the diagnostic
       // via throw() so outstanding pulls and iterator cleanup stay ordered.

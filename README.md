@@ -41,7 +41,7 @@ Row positions are nonnegative safe integers, starting at 0 and counting the head
 
 - `await readRow(input, n, options?)` returns the cells of one row as `string[]`.
 - `await readRows(input, positions, options?)` returns `string[][]`. It copies the positions array (`readonly number[]`) at call time, shares one index and preserves order and duplicates. Passing a non-array raises `TypeError`.
-- Both helpers accept an optional `signal` in the third argument and close their table even on error. Invalid or missing positions reject the whole call with `RangeError`.
+- Both helpers accept an optional `signal` in the third argument and close their table even on error. Invalid or missing positions reject the whole call with `RangeError`. If the scan detects malformed CSV before it can confirm that a position is past EOF, `CsvSyntaxError` takes precedence.
 
 Pass an object such as `{ delimiter: '\t' }`. A bare tab string raises `TypeError`. Use booleans for `strict`, `checkFileChanges` and `overwrite`.
 
@@ -179,7 +179,7 @@ try {
 - After the first pull, you can replace rows between pulls. Inserting, appending or deleting makes the next `next()` reject, even immediately after the last row of a bounded range. Restart at the desired position. Use `break` to stop early.
 - `maxRowBytes` defaults to `Number.MAX_SAFE_INTEGER`. Before allocating a whole original row for decoding, `getRow` and `rows` compare its byte length (including the file BOM on row 0 and any LF or CRLF) against the limit. A larger row raises `RowTooLargeError` (a `RangeError` with `id`, `bytes` and `limit`), ending that iteration. Later rows remain accessible. Only the same open editable table can use the error's `id` to replace or delete the row. One-shot helpers and positional edits also use `getRow` and can hit this limit. It does not cover edited cells, cache blocks, output or total memory.
 
-To distinguish a row that exceeds `maxRowBytes` from an out-of-range position, check `error instanceof RowTooLargeError` **before** `error instanceof RangeError`. Both checks succeed for an oversized row. An invalid or missing position raises a plain `RangeError`.
+To distinguish a row that exceeds `maxRowBytes` from an out-of-range position, check `error instanceof RowTooLargeError` **before** `error instanceof RangeError`. Both checks succeed for an oversized row. An invalid position or a position confirmed to be past EOF raises a plain `RangeError`.
 
 ## Cancellation
 
@@ -187,7 +187,7 @@ On all entries, pass an `AbortSignal` via `readRow(input, n, { signal })` or `re
 
 Use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. Invalid options (e.g. `null` or arrays), invalid signals and bare signals in the options slot cause `TypeError`. For `rows`, any extra argument (even `undefined`) causes `TypeError`. The first `next()` reports argument errors or cancellation even for empty ranges.
 
-Call `table.rows({ signal }).next()`. Passing a signal or an object with a `signal` key to `next()` rejects with `TypeError` and ends the iteration. To cancel between pulls, abort the original signal. The check also runs when the next pull would finish a bounded range.
+Call `table.rows({ signal }).next()`. Passing an array, a signal or an object with option keys such as `start`, `end` or `signal` to `next()` rejects with `TypeError` and ends the iteration. To cancel between pulls, abort the original signal. The check also runs when the next pull would finish a bounded range.
 
 JavaScript calls such as `getRow(0, {}, { signal })` and `validate({}, signal)` raise `TypeError` before reading. Table constructors, `openCsv`, `openBlob`, `withCsv`, edits, `stream` and `save` also reject signals and objects with a `signal` key in extra arguments. These operations do not support a `signal` option. Unknown keys in an options object are still ignored.
 

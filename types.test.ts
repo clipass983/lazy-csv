@@ -199,6 +199,13 @@ function rowIterator(table: LazyTable | BrowserTable | ReadTable, signal: AbortS
   // @ts-expect-error optional signal keys are also checked at runtime
   rows.next(options)
   rows.next({ metadata: true })
+  const fileOptions: import("lazy-csv").ReadOptions = { checkFileChanges: true, signal }
+  // @ts-expect-error options belong on the read helper
+  rows.next(fileOptions)
+  // @ts-expect-error bounds belong on rows()
+  rows.next({ start: 1 })
+  // @ts-expect-error arrays are rejected at runtime
+  rows.next([])
   // @ts-expect-error pass the signal to rows()
   rows.next({ signal })
   // @ts-expect-error a bare signal would also be ignored by a native generator

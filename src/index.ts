@@ -3,9 +3,11 @@ import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promi
 import { Readable } from 'node:stream'
 import type { Abortable } from 'node:events'
 import { TableCore } from './editable.js'
-import { checkOptions, checkArgs, checkExtra, rowRequest, type Options, type ReadOptions } from './core.js'
+import { checkOptions, checkArgs, checkExtra, rowRequest, type Options, type ReadOptions as CoreReadOptions } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange, type RowIterator } from './core.js'
+
+export type ReadOptions = CoreReadOptions<FileOptions>
 
 type OtherListener = (...args: any[]) => void
 
@@ -322,6 +324,9 @@ async function runFile<T>(path: string, run: (table: LazyTable) => T | PromiseLi
 }
 
 /**
+ * If malformed CSV is encountered before EOF confirms a missing row,
+ * `CsvSyntaxError` can take precedence over `RangeError`.
+ *
  * Read cells from a file using one index. Copies the positions array and
  * captures file options before opening. Preserves order and duplicates.
  * Positions are zero-based and include the header. An invalid or missing
@@ -329,7 +334,7 @@ async function runFile<T>(path: string, run: (table: LazyTable) => T | PromiseLi
  * rejects with `TypeError`. Pass `{ signal }` to cancel the whole request.
  * Closes the table even on failure.
  */
-export async function readRows(path: string, positions: readonly number[], options?: ReadOptions<FileOptions>) {
+export async function readRows(path: string, positions: readonly number[], options?: ReadOptions) {
   checkArgs(arguments.length)
   const { read, signal } = rowRequest(positions, options)
   const rows = await runFile(path, read, options)
@@ -341,8 +346,10 @@ export async function readRows(path: string, positions: readonly number[], optio
  * Read one row's cells from a file and close the table even on failure.
  * Positions are zero-based and include the header. Invalid or missing
  * positions reject with `RangeError`. Pass `{ signal }` to cancel the read.
+ * If the scan detects malformed CSV before confirming the row is past EOF,
+ * it rejects with `CsvSyntaxError` first.
  */
-export async function readRow(path: string, n: number, options?: ReadOptions<FileOptions>) {
+export async function readRow(path: string, n: number, options?: ReadOptions) {
   checkArgs(arguments.length)
   return (await readRows(path, [n], options))[0]
 }
