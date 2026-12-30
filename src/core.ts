@@ -129,10 +129,10 @@ function readSignal(options: { signal?: AbortSignal }, hint = 'pass { signal }')
   checkOptions(options, hint)
   const { signal } = options
   if (signal !== undefined && !isSignal(signal)) throw TypeError('Expected signal to be an AbortSignal')
-  return signal
+  return signal?.aborted ? AbortSignal.abort(signal.reason) : signal
 }
 
-function validIndex(n: number, min = 0) {
+export function validIndex(n: number, min = 0) {
   return Number.isSafeInteger(n) && n >= min
 }
 
@@ -374,7 +374,7 @@ export function rowRequest(positions: readonly number[], options: ReadOptions = 
   if (!Array.isArray(positions)) throw TypeError('Expected positions to be an array')
   const signal = readSignal(options)
   signal?.throwIfAborted()
-  const request = [...positions]
+  const request = [...Array.prototype.values.call(positions)]
   async function read(table: ReadTable) {
     const rows: string[][] = []
     for (const n of request) rows.push((await table.getRow(n, { signal })).cells)

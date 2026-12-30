@@ -193,8 +193,9 @@ export class Edits {
   }
 
   insert(anchor: RowId | undefined, cells: string[]) {
-    const target = anchor && 'added' in anchor ? this.entry(anchor) : undefined
-    const group = anchor && !('added' in anchor) ? this.original(anchor) : target?.group
+    const added = anchor && 'added' in anchor
+    const target = added ? this.entry(anchor) : undefined
+    const group = anchor && !added ? this.original(anchor) : target?.group
     if (group?.before === emptyRows) group.before = new AddedRows()
     const list = group?.before ?? this.tail
     const id = Object.freeze({ added: ++this.serial }) as RowId

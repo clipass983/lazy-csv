@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Check insertion anchors once and reject invalid cell array lengths before editing.
+- Read positions by index, honor already aborted signals even when their cancellation method returns, and validate BlobSource byte ranges.
 - Reject extra arguments to stream(), unsupported signals in save options and extra primitive edit arguments before I/O or edits.
 - Reject invalid Blob slice results instead of interpreting numbers as zero-filled buffers.
 - Stop pending `rows()` reads on structural edits so later CSV errors cannot mask invalidation.

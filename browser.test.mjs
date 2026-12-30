@@ -722,3 +722,44 @@ test('sequential reads retain the next 1 MiB block across split rows', async t =
     assert.equal((await table.getRow(i)).cells[0], cell)
   assert.ok(table.stats().bytesRead <= input.size + 3 * 3000)
 })
+
+test('insertBefore checks a deleted anchor once and leaves the tail unchanged', async () => {
+  const table = openBlob(new Blob(['a']))
+  const id = (await table.getRow(0)).id
+  table.deleteRow(id)
+  let checks = 0
+  const anchor = new Proxy(id, { has: (_, key) => key === 'added' && ++checks === 2 })
+  assert.throws(() => table.insertBefore(anchor, ['x']), /Unknown/)
+  assert.equal(checks, 1)
+  assert.equal(await new Response(table.stream()).text(), '')
+  await table.close()
+})
+
+test('appendRow rejects invalid array lengths before copying', async () => {
+  const table = openBlob(new Blob())
+  for (const length of ['0', -1, 0.5, NaN, 2 ** 53]) {
+    const cells = new Proxy([], { get: (_, key) => key === 'length' ? length : undefined })
+    assert.throws(() => table.appendRow(cells), TypeError)
+  }
+  await table.close()
+})
+
+test('readRows uses indexed positions even with an overridden iterator', async () => {
+  const positions = [-1]
+  positions[Symbol.iterator] = function* () { yield 0 }
+  await assert.rejects(readRows(new Blob(['a']), positions), RangeError)
+})
+
+test('an aborted signal with a no-op method still cancels reads', async () => {
+  const signal = { aborted: true, throwIfAborted() {} }
+  await assert.rejects(readRow(new Blob(['a']), 0, { signal }), { name: 'AbortError' })
+})
+
+test('BlobSource rejects invalid byte ranges', async () => {
+  const source = new BlobSource(new Blob(['abc']))
+  for (const value of ['1', NaN, -1, 0.5, 2 ** 53]) {
+    await assert.rejects(source.read(value, 1), RangeError)
+    await assert.rejects(source.read(0, value), RangeError)
+  }
+  await assert.rejects(source.read(0, 0), RangeError)
+})

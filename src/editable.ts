@@ -1,4 +1,4 @@
-import { ReadTable, checkExtra, type RowId } from './core.js'
+import { ReadTable, checkExtra, validIndex, type RowId } from './core.js'
 import { Edits } from './edits.js'
 import type { ReadSignal } from './source.js'
 
@@ -23,7 +23,7 @@ export class TableCore extends ReadTable {
   private copy(cells: readonly string[]) {
     this.check()
     const length = Array.isArray(cells) ? cells.length : 0
-    if (!length) throw TypeError('Expected at least one string cell')
+    if (!validIndex(length, 1)) throw TypeError('Expected at least one string cell')
     const values = new Array<string>(length)
     for (let i = 0; i < length; i++) {
       const cell = cells[i]
