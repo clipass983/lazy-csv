@@ -21,6 +21,9 @@ const typedArray = Object.getPrototypeOf(Uint8Array.prototype)
 const arrayKind = Object.getOwnPropertyDescriptor(typedArray, Symbol.toStringTag)!.get!
 const arrayLength = Object.getOwnPropertyDescriptor(typedArray, 'length')!.get!
 
+// Stream readers can check the stream's own cancellation state between reads.
+export type ReadSignal = Pick<AbortSignal, 'throwIfAborted'>
+
 export class Reader {
   bytesRead = 0
   reads = 0
@@ -57,36 +60,21 @@ export class Reader {
     await this.source.close?.()
   }
 
-  async at(offset: number, compact = false, signal?: AbortSignal, bulk = false) {
+  async at(offset: number, compact = false, signal?: ReadSignal, bulk = false) {
     signal?.throwIfAborted()
     if (this.closed) throw Error('Closed table')
     this.checkSize()
-    if (bulk && this.block >= 4096 && this.block < 1048576) return this.bulk(offset, signal)
+    if (bulk && this.block >= 4096 && this.block < 1048576) {
+      const base = Math.floor(offset / 1048576) * 1048576
+      if (base !== this.bulkBase) {
+        this.bulkBuf = await this.load(base, 1048576, signal)
+        this.bulkBase = base
+      }
+      return this.bulkBuf!.subarray(offset - base)
+    }
     // Consecutive hits leave the same slot most recently used.
     if (offset >= this.lastBase && offset < this.lastEnd) return this.lastBuf.subarray(offset - this.lastBase)
-    return this.lookup(offset, compact, signal)
-  }
 
-  // After success strict scans are at EOF. A loose rescan starts at byte zero,
-  // so only a single-block input can reuse the last block.
-  endValidation(strict: boolean) {
-    if (strict || this.bulkBase > 0) {
-      this.bulkBase = -1
-      this.bulkBuf = undefined
-    }
-  }
-
-  private async bulk(offset: number, signal?: AbortSignal) {
-    const base = Math.floor(offset / 1048576) * 1048576
-    if (base !== this.bulkBase) {
-      const data = await this.load(base, 1048576, signal)
-      this.bulkBase = base
-      this.bulkBuf = data
-    }
-    return this.bulkBuf!.subarray(offset - base)
-  }
-
-  private async lookup(offset: number, compact: boolean, signal?: AbortSignal) {
     const { bases, ends, ages, bufs } = this
     let slot = -1, end = offset
     for (let i = 0; i < ends.length; i++) {
@@ -117,44 +105,48 @@ export class Reader {
       }
     }
     // Clip overlapping slots so a fast hit cannot hide a longer block.
-    let limit = ends[slot]
     for (let i = 0; i < ends.length; i++) {
-      if (ends[i] > ends[slot]) limit = Math.min(limit, bases[i])
+      if (ends[i] > ends[slot]) end = Math.min(end, bases[i])
     }
     ages[slot] = ++this.clock
     this.lastBase = bases[slot]
-    this.lastEnd = limit
+    this.lastEnd = end
     this.lastBuf = bufs[slot]
     return this.lastBuf.subarray(offset - this.lastBase)
   }
 
-  private async load(base: number, width: number, signal?: AbortSignal) {
+  // After success strict scans are at EOF. A loose rescan starts at byte zero,
+  // so only a single-block input can reuse the last block.
+  endValidation(strict: boolean) {
+    if (strict || this.bulkBase > 0) {
+      this.bulkBase = -1
+      this.bulkBuf = undefined
+    }
+  }
+
+  private async load(base: number, width: number, signal?: ReadSignal) {
+    const length = Math.min(width, this.size - base)
+    const data = new Uint8Array(length)
     this.active++
     try {
-      return await this.readBlock(base, width, signal)
+      for (let n = 0; n < length;) {
+        const part = await this.source.read(base + n, length - n)
+        this.reads++
+        this.checkSize()
+        const count = arrayKind.call(part) === 'Uint8Array' && arrayLength.call(part)
+        if (!count || count > length - n) throw Error('Invalid source read')
+        data.set(part, n)
+        this.bytesRead += count
+        signal?.throwIfAborted()
+        n += count
+      }
+      return data
     } finally {
       if (!--this.active) this.drained?.()
     }
   }
 
-  private async readBlock(base: number, width: number, signal?: AbortSignal) {
-    const length = Math.min(width, this.size - base)
-    const data = new Uint8Array(length)
-    for (let n = 0; n < length;) {
-      const part = await this.source.read(base + n, length - n)
-      this.reads++
-      this.checkSize()
-      const count = arrayKind.call(part) === 'Uint8Array' && arrayLength.call(part)
-      if (!count || count > length - n) throw Error('Invalid source read')
-      data.set(part, n)
-      this.bytesRead += count
-      signal?.throwIfAborted()
-      n += count
-    }
-    return data
-  }
-
-  async hasBom(offset: number, compact = false, signal?: AbortSignal, bulk = false) {
+  async hasBom(offset: number, compact = false, signal?: ReadSignal, bulk = false) {
     return this.size - offset >= 3 && (await this.at(offset, compact, signal, bulk))[0] === 239 &&
       (await this.at(offset+1, compact, signal, bulk))[0] === 187 &&
       (await this.at(offset+2, compact, signal, bulk))[0] === 191
@@ -175,11 +167,11 @@ export class Reader {
     }
   }
 
-  async *range(start: number, end: number) {
+  async *range(start: number, end: number, signal?: ReadSignal) {
     while (start < end) {
-      const chunk = (await this.at(start)).subarray(0, end - start)
-      yield chunk.slice()
+      const chunk = (await this.at(start, false, signal)).slice(0, end - start)
       start += chunk.length
+      yield chunk
     }
   }
 }

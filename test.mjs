@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buffer } from 'node:stream/consumers'
+import { once } from 'node:events'
 import { LazyTable, openCsv, RowTooLargeError, CsvSyntaxError } from 'lazy-csv'
 const text = async stream => (await buffer(stream)).toString()
 
@@ -11,6 +12,53 @@ function table(s, block=3, stride=4, hot=0) {
     async read(p,n) { return bytes.subarray(p,p+Math.min(n,5)) }
   },{cacheBytes:block,indexBudgetBytes:24*(hot+Math.ceil(bytes.length/stride)+1),recentRows:hot})
 }
+
+test('setEncoding on a Readable alias switches the original stream to text', async t => {
+  const csv = table('東京', 1)
+  t.after(() => csv.close())
+  const bytes = csv.stream()
+  const readable = bytes
+  readable.setEncoding('utf8')
+  const chunks = await Array.fromAsync(bytes)
+  assert.ok(chunks.every(chunk => typeof chunk === 'string'))
+  assert.equal(chunks.join(''), '東京')
+  assert.ok((await Array.fromAsync(csv.stream())).every(chunk => chunk instanceof Uint8Array))
+})
+
+test('destroy and cancel stop short-read retries and further blocks of a split BOM', async t => {
+  for (const entry of ['lazy-csv', 'lazy-csv/browser']) {
+    const { LazyTable } = await import(entry)
+    for (const [strict, cacheBytes] of [[false, 8], [true, 8], [true, 1]]) {
+      const input = Buffer.from('\uFEFFa\nb\nc\n')
+      const started = Promise.withResolvers(), release = Promise.withResolvers()
+      let calls = 0
+      const csv = new LazyTable({
+        size: input.length,
+        async read(p) {
+          calls++
+          started.resolve()
+          await release.promise
+          return input.subarray(p, p + 1)
+        }
+      }, { strict, cacheBytes })
+      t.after(() => csv.close())
+      if (strict) csv.appendRow(['x'])
+      const stream = csv.stream()
+      const reader = stream.getReader?.()
+      const pending = reader?.read()
+      if (!reader) stream.resume()
+      await started.promise
+      const stopped = reader ? reader.cancel() : once(stream, 'close')
+      if (!reader) stream.destroy()
+      release.resolve()
+      await stopped
+      if (reader) assert.equal((await pending).done, true)
+      assert.equal(calls, 1)
+      assert.deepEqual((await csv.getRow(1)).cells, ['b'])
+      assert.equal(await text(csv.stream()), input.toString() + (strict ? 'x\n' : ''))
+    }
+  }
+})
 
 const csv='\uFEFF"京😀","x""y\r\nz",\r\n\nA,"B,C"\n"終"'
 test('restart across all byte boundaries and short reads',async()=>{
@@ -330,7 +378,7 @@ test('ID edits suggest their positional equivalents and cells need an explicit r
   }
 })
 
-test('rows rejects every extra argument on first pull before reading on all three entries', async t => {
+test('rows rejects extra arguments and all three entries diagnose misplaced signals before reading', async t => {
   const data = 'a\nb\nc'
   const blob = new Blob([data])
   for (const csv of [table(data), (await import('lazy-csv/browser')).openBlob(blob),
@@ -342,8 +390,47 @@ test('rows rejects every extra argument on first pull before reading on all thre
       await assert.rejects(it.next(), { name: 'TypeError', message: /rows\(.*signal/ })
     }
     await assert.rejects(csv.rows({ end: 0 }, undefined, { signal }).next(), TypeError)
+    await assert.rejects(csv.rows({ end: 0 }).next({ signal }), /rows\(\{ signal \}\)/)
+    const hint = { name: 'TypeError', message: /\{ signal \}/ }
+    for (const extra of [signal, { signal }, { signal: null }, new AbortController().signal]) {
+      await assert.rejects(csv.getRow(0, {}, extra), hint)
+      await assert.rejects(csv.validate({}, extra), hint)
+      await assert.rejects(csv.getRow(0, undefined, 7, extra), hint)
+      await assert.rejects(csv.validate({}, 'metadata', extra), hint)
+      const it = csv.rows()
+      await assert.rejects(it.next(extra), { name: 'TypeError', message: /rows\(\{ signal \}\)/ })
+      assert.equal((await it.next()).done, true)
+    }
     assert.equal(csv.stats().reads, 0)
   }
+})
+
+test('rows next preserves generator control flow and queues misplaced signals', async t => {
+  const csv = table('a\nb\nc', 1)
+  t.after(() => csv.close())
+  const it = csv.rows()
+  assert.equal(it[Symbol.asyncIterator](), it)
+  const first = it.next(undefined)
+  const second = it.next({ metadata: true })
+  const invalid = assert.rejects(it[Symbol.asyncIterator]().next({ signal: AbortSignal.abort() }),
+    { name: 'TypeError', message: /rows\(\{ signal \}\)/ })
+  const after = it.next()
+  assert.deepEqual((await first).value.cells, ['a'])
+  assert.deepEqual((await second).value.cells, ['b'])
+  await invalid
+  assert.equal((await after).done, true)
+  assert.equal(csv.stats().indexedRows, 2)
+
+  const early = csv.rows()
+  await early.next(1)
+  assert.deepEqual(await early.return('stop'), { done: true, value: 'stop' })
+  assert.equal((await early.next()).done, true)
+  const failure = Error('stop')
+  await assert.rejects(csv.rows().throw(failure), error => error === failure)
+  const live = csv.rows({ end: 1 })
+  const { id } = (await live.next()).value
+  csv.replaceRow(id, ['changed'])
+  assert.equal((await live.next()).done, true)
 })
 
 test('rows captures bounds and the live signal before the first pull', async t => {
@@ -781,6 +868,24 @@ test('invalid sizes identify the source or option', () => {
 import fsPromises, { utimes } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 
+test('TSV example checks every logical record before reporting success', async t => {
+  const log = t.mock.method(console, 'log', () => {})
+  const write = fsPromises.writeFile
+  let data = 'city\tvalue\n"To\nkyo"\t1\nOsaka,2\n'
+  const fixture = t.mock.method(fsPromises, 'writeFile', path => write(path, data))
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(import('./examples/tsv-validate.mjs?mixed'), /row 2.*expected 2 columns/i)
+    assert.ok(!log.mock.calls.some(call => call.arguments[0] === 'rows:'))
+    data = 'city\tvalue\n"To\nkyo"\t1\nOsaka\t2\n'
+    await import('./examples/tsv-validate.mjs?valid')
+    assert.deepEqual(log.mock.calls.at(-1).arguments, ['rows:', 3])
+  } finally {
+    fixture.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
 test('async disposal drains concurrent saves even if one fails', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'csv-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -838,6 +943,53 @@ test('checkFileChanges detects growth and same-size mtime changes on disk reads'
 })
 
 import { readRow, readRows } from 'lazy-csv'
+
+test('extra signals cannot read or edit a table or start a stream', async t => {
+  for (const entry of ['lazy-csv', 'lazy-csv/browser']) {
+    const { LazyTable } = await import(entry)
+    const csv = new LazyTable({ size: 1, async read() { return Buffer.from('a') } })
+    t.after(() => csv.close())
+    const id = csv.appendRow(['b'])
+    const extra = { signal: AbortSignal.abort() }
+    const hint = { name: 'TypeError', message: /signal.*getRow/i }
+    assert.throws(() => csv.stream(extra), hint)
+    assert.throws(() => csv.deleteRow(id, extra), hint)
+    assert.throws(() => csv.appendRow(['x'], extra), hint)
+    await assert.rejects(csv.deleteRowAt(0, extra), hint)
+    for (const op of ['insertBefore', 'replaceRow']) {
+      assert.throws(() => csv[op](id, ['x'], extra), hint)
+      await assert.rejects(csv[op + 'At'](0, ['x'], extra), hint)
+    }
+    assert.equal(csv.stats().reads, 0)
+    assert.equal(await text(csv.stream()), 'a\nb')
+  }
+})
+
+test('extra signals cannot open a table, run a callback or write a file', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'missing')
+  const csv = table('data')
+  t.after(() => csv.close())
+  const source = { size: 0, async read() { assert.fail() } }
+  const blob = new Blob()
+  const signal = AbortSignal.abort()
+  const hint = { name: 'TypeError', message: /signal.*getRow/i }
+  for (const extra of [signal, { signal }, { get signal() { assert.fail() } }]) {
+    await assert.rejects(openCsv(path, {}, extra), hint)
+    await assert.rejects(withCsv(path, assert.fail, {}, undefined, extra), hint)
+    await assert.rejects(csv.save(path, { overwrite: true }, extra), hint)
+    assert.throws(() => new LazyTable(source, {}, extra), hint)
+    for (const entry of ['lazy-csv/browser', 'lazy-csv/read']) {
+      const { openBlob, ReadTable, LazyTable } = await import(entry)
+      assert.throws(() => openBlob(blob, {}, extra), hint)
+      const Table = ReadTable ?? LazyTable
+      assert.throws(() => new Table(source, {}, extra), hint)
+    }
+  }
+  assert.equal(csv.stats().reads, 0)
+  assert.deepEqual(await readdir(dir), [])
+})
 
 test('one-shot reads validate and capture the signal on all three entries', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'csv-'))

@@ -186,6 +186,24 @@ function inputs(path: string, blob: NodeBlob, file: NodeFile) {
   reader.stream()
 }
 
+function rowIterator(table: LazyTable | BrowserTable | ReadTable, signal: AbortSignal) {
+  const rows = table.rows({ signal })
+  const iterator: AsyncGenerator<Row, void> = rows
+  const node: import('lazy-csv').RowIterator = rows
+  const web: import('lazy-csv/browser').RowIterator = node
+  const read: import('lazy-csv/read').RowIterator = web
+  rows.next()
+  rows.next(undefined)
+  rows.next(1)
+  rows.next({ metadata: true })
+  // @ts-expect-error pass the signal to rows()
+  rows.next({ signal })
+  // @ts-expect-error a bare signal would also be ignored by a native generator
+  rows.next(signal)
+  // @ts-expect-error named iterator types also diagnose misplaced options
+  read.next({ signal })
+}
+
 function cancelReads(path: string, blob: Blob, signal: AbortSignal) {
   const options = { delimiter: '\t', signal } satisfies Parameters<typeof readRow>[2]
   readRow(path, 0, options)

@@ -73,6 +73,13 @@ export interface RowRange {
   signal?: AbortSignal
 }
 
+/** Async generator returned by `rows({ signal })`. Call `next()` to pull each row. */
+export interface RowIterator extends AsyncGenerator<Row, void> {
+  /** Ordinary generator inputs are ignored. Pass cancellation options to `rows`. */
+  next<T>(...args: [] | [value: T extends AbortSignal | { signal: unknown } ? never : T]):
+    Promise<IteratorResult<Row, void>>
+}
+
 /**
  * An original row's size (`bytes`) exceeded `maxRowBytes` (`limit`).
  * Later rows remain accessible. Only the open editable table that issued
@@ -86,8 +93,8 @@ export class RowTooLargeError extends RangeError {
 }
 
 function isSignal(value: unknown): value is AbortSignal {
-  return typeof value === 'object' && value !== null &&
-    typeof (value as AbortSignal).aborted === 'boolean' &&
+  return typeof value === 'object' &&
+    typeof (value as AbortSignal | null)?.aborted === 'boolean' &&
     typeof (value as AbortSignal).throwIfAborted === 'function'
 }
 
@@ -101,9 +108,17 @@ export function checkOptions(value: unknown, hint = "for TSV pass { delimiter: '
     throw TypeError(`Expected ${label} object; ${hint}`)
 }
 
-function readSignal(options: { signal?: AbortSignal }, extra?: unknown, hint = 'pass { signal }') {
+// Preserve unrelated extra arguments. Check for the key without invoking a signal getter.
+export function checkExtra(args: IArguments, start = 2, hint = 'pass { signal } to getRow, rows or validate') {
+  for (let i = start; i < args.length; i++) {
+    const value = args[i]
+    if (value && typeof value === 'object' && ('signal' in value || isSignal(value)))
+      throw TypeError(hint)
+  }
+}
+
+function readSignal(options: { signal?: AbortSignal }, hint = 'pass { signal }') {
   checkOptions(options, hint)
-  if (isSignal(extra)) throw TypeError(hint)
   const { signal } = options
   if (signal !== undefined && !isSignal(signal)) throw TypeError('Expected signal to be an AbortSignal')
   return signal
@@ -142,6 +157,7 @@ export class ReadTable {
   private queue = Promise.resolve()
 
   constructor(source: Source, options: Options = {}) {
+    checkExtra(arguments)
     checkOptions(options)
     const {
       indexBudgetBytes = 8 * 1024 ** 2, cacheBytes = 65536, recentRows = 0,
@@ -175,11 +191,12 @@ export class ReadTable {
   /**
    * Read `{ id, cells }` at zero-based position `n` after any edits, counting
    * the header. Invalid or missing positions reject with `RangeError`.
-   * Pass `{ signal }` for cooperative cancellation. Bare or invalid signals
+   * Pass `{ signal }` for cooperative cancellation. Bare, misplaced or invalid signals
    * cause `TypeError`. Aborting cannot interrupt a pending read or synchronous work.
    */
   async getRow(n: number, options: { signal?: AbortSignal } = {}): Promise<Row> {
-    const signal = readSignal(options, arguments[2])
+    checkExtra(arguments)
+    const signal = readSignal(options)
     const row = await this.lookup(n, signal)
     signal?.throwIfAborted()
     if (!row) throw RangeError(`Row ${n} is out of range (positions are zero-based and include the header)`)
@@ -190,17 +207,30 @@ export class ReadTable {
    * Iterate visible rows with `rows({ start, end, signal })`. Captures the
    * bounds (end exclusive) and signal at call time. The first pull rejects
    * extra arguments, malformed options and invalid signals with `TypeError`,
-   * and invalid bounds with `RangeError`.
+   * and invalid bounds with `RangeError`. Pass the signal to `rows`.
+   * Calling `next(signal)` or `next({ signal })` rejects with `TypeError`.
    * EOF ends iteration even if `start` is beyond it. On editable tables,
    * replacements between pulls are allowed. Structural edits invalidate
    * the iterator.
    */
-  rows(options: RowRange = {}): AsyncGenerator<Row, void> {
+  rows(options: RowRange = {}): RowIterator {
     try {
       const hint = 'pass rows({ start, end }) or rows({ signal })'
       if (arguments.length > 1) throw TypeError(hint)
-      const signal = readSignal(options, undefined, hint)
-      return this.iterate(options.start, options.end, signal)
+      const signal = readSignal(options, hint)
+      const iterator = this.iterate(options.start, options.end, signal)
+      // A generator cannot see the first next(value). Queue the diagnostic
+      // via throw() so outstanding pulls and iterator cleanup stay ordered.
+      const { next } = iterator
+      iterator.next = function (value?: unknown) {
+        try {
+          checkExtra(arguments, 0, hint)
+        } catch (error) {
+          return this.throw(error)
+        }
+        return next.call(this, value)
+      }
+      return iterator
     } catch (error) {
       // Even a throwing option getter must fail on the first pull.
       return (async function* () { throw error })()
@@ -220,11 +250,11 @@ export class ReadTable {
       if (revision !== this.revision) throw Error('Row positions changed during iteration')
     }
     for (let i = start; i < (end ?? Number.MAX_SAFE_INTEGER + 1); i++) {
-      verify()
       const row = await this.lookup(i, signal)
       verify()
       if (!row) return
       yield row
+      verify() // Also check the pull that reaches the exclusive end.
     }
   }
 
@@ -236,11 +266,12 @@ export class ReadTable {
    * delimiter choice or column counts. Scans without materializing rows,
    * ignoring edits and `maxRowBytes`. Strict tables extend their index to
    * EOF. Other tables scan separately on each call. Pass `{ signal }` for
-   * cooperative cancellation. Bare or invalid signals cause `TypeError`.
+   * cooperative cancellation. Bare, misplaced or invalid signals cause `TypeError`.
    */
   // Always strict, even on a loose table. Counts original rows.
   async validate(options: { signal?: AbortSignal } = {}): Promise<number> {
-    const signal = readSignal(options, arguments[1])
+    checkExtra(arguments, 1)
+    const signal = readSignal(options)
     return this.enqueue(() => this.locator.validate(signal))
   }
 
@@ -265,12 +296,11 @@ export class ReadTable {
       for (;;) {
         const shift = this.edits?.shiftAt(n) ?? 0
         if (typeof shift !== 'number') return { id: shift.id, cells: [...shift.cells] }
-        // Saturate only the seek at MAX_SAFE_INTEGER. Subtract the EOF count before the shift.
-        const target = Math.min(n - shift, Number.MAX_SAFE_INTEGER)
         const revision = this.revision
         let span, id, data
         try {
-          span = await this.locator.find(target, signal)
+          // Saturate only the seek at MAX_SAFE_INTEGER. Subtract the EOF count before the shift.
+          span = await this.locator.find(Math.min(n - shift, Number.MAX_SAFE_INTEGER), signal)
           signal?.throwIfAborted()
           if (this.shifted(n, revision, shift)) continue
           if (!span) {
@@ -279,8 +309,8 @@ export class ReadTable {
             return { id: row.id, cells: [...row.cells] }
           }
           id = this.edits?.issue(span) ?? Object.freeze(span) as RowId
-          const changed = this.edits?.replacement(span)
-          if (changed) return { id, cells: [...changed] }
+          const replacement = this.edits?.replacement(span)
+          if (replacement) return { id, cells: [...replacement] }
           const bytes = span.end - span.start
           if (bytes > this.maxRowBytes) throw new RowTooLargeError(id, bytes, this.maxRowBytes)
           data = await this.reader.row(span.start, span.end, signal)

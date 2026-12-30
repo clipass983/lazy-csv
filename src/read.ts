@@ -1,14 +1,15 @@
-import { checkArgs, rowRequest, ReadTable, type Options, type ReadOptions } from './core.js'
+import { checkArgs, checkExtra, rowRequest, ReadTable, type Options, type ReadOptions } from './core.js'
 import { BlobSource, type BlobInput } from './blob.js'
 export { ReadTable }
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
-export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
+export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange, type RowIterator } from './core.js'
 
 /**
  * Return a read-only table over a File or Blob immediately, without reading
  * bytes. Pass `{ delimiter: '\t' }` for TSV. Await `close()` when done.
  */
 export function openBlob(blob: BlobInput, options?: Options): ReadTable {
+  checkExtra(arguments)
   return new ReadTable(new BlobSource(blob), options)
 }
 

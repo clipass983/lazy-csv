@@ -3,9 +3,9 @@ import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promi
 import { Readable } from 'node:stream'
 import type { Abortable } from 'node:events'
 import { TableCore } from './editable.js'
-import { checkOptions, checkArgs, rowRequest, type Options, type ReadOptions } from './core.js'
+import { checkOptions, checkArgs, checkExtra, rowRequest, type Options, type ReadOptions } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
-export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange } from './core.js'
+export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange, type RowIterator } from './core.js'
 
 type OtherListener = (...args: any[]) => void
 
@@ -50,7 +50,7 @@ interface ByteMembers {
   listenerCount<E extends keyof ByteEventMap>(event: E, listener?: ByteListener<E>): number
   listenerCount<E extends string | symbol>(event: CustomEvent<E>, listener?: OtherListener): number
   removeAllListeners(event?: string | symbol): this
-  /** Byte mode only: widen to `Readable` first if you need text chunks. */
+  /** Calling this through a `Readable` alias switches all references to text. */
   setEncoding(encoding: never): this
   // Fluent methods redeclared with polymorphic `this`, so chaining keeps
   // the byte guarantee instead of widening back to plain `Readable`.
@@ -84,7 +84,9 @@ interface ByteMembers {
 /**
  * Node.js byte stream returned by `stream()`. Async iteration and `'data'`
  * listeners receive `Uint8Array`. `read()` returns `Uint8Array | null`.
- * Assign to `Readable` before calling `setEncoding` for text chunks.
+ * For text, assign to `Readable` and call `setEncoding` on that reference.
+ * This changes the same stream. Even the original `ByteReadable` then yields
+ * strings despite its static type. Use a fresh `stream()` for bytes.
  */
 export type ByteReadable = Omit<Readable, keyof ByteMembers> & ByteMembers
 
@@ -121,6 +123,7 @@ export class LazyTable extends TableCore {
    * await each overwrite before starting the next one.
    */
   async save(path: string, options: { overwrite?: boolean } = {}): Promise<void> {
+    checkExtra(arguments)
     if (typeof path !== 'string') throw TypeError('Expected a path string. Use fileURLToPath for file URLs')
     checkOptions(options, typeof options === 'boolean' ? 'pass { overwrite: true } instead' : 'pass { overwrite }', 'save options')
     const { overwrite = false } = options
@@ -154,10 +157,18 @@ export class LazyTable extends TableCore {
   /**
    * Stream a snapshot taken at call time as `Uint8Array` chunks. Unedited
    * ranges keep their original bytes. Finish or destroy the stream before
-   * closing the table.
+   * closing the table. Calling `setEncoding` through a `Readable` alias makes
+   * this same stream yield strings through every reference, including the original.
    */
   stream(): ByteReadable {
-    return Readable.from(this.chunks(), { objectMode: false }) as ByteReadable
+    checkExtra(arguments, 0)
+    // destroy() can run while the generator is awaiting a short source read.
+    const stream: Readable = Readable.from(this.chunks({
+      throwIfAborted() {
+        if (stream.destroyed) throw Error()
+      }
+    }), { objectMode: false })
+    return stream as ByteReadable
   }
 }
 
@@ -167,24 +178,21 @@ export class LazyTable extends TableCore {
  * for TSV. Await `close()` when done, or use `withCsv`. Directory paths
  * reject with `EISDIR`.
  */
-export async function openCsv(path: string, options?: FileOptions) {
-  if (options !== undefined) {
-    checkOptions(options)
-    const { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes, checkFileChanges } = options
-    options = { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes, checkFileChanges }
-    if (checkFileChanges !== undefined && typeof checkFileChanges !== 'boolean')
-      throw TypeError('Expected boolean checkFileChanges option')
-  }
+export async function openCsv(path: string, options: FileOptions = {}) {
+  checkExtra(arguments)
+  checkOptions(options)
+  const { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes, checkFileChanges } = options
+  if (checkFileChanges !== undefined && typeof checkFileChanges !== 'boolean')
+    throw TypeError('Expected boolean checkFileChanges option')
   let file = await open(path, 'r')
   try {
     let stat = await file.stat()
     if (stat.isDirectory()) throw Object.assign(new Error("Expected a file, got a directory"), { code: "EISDIR", path })
-    const check = options?.checkFileChanges
     let snapshot: string | undefined
     async function read(offset: number, length: number) {
       const buffer = Buffer.allocUnsafe(length)
       const { bytesRead } = await file.read(buffer, 0, length, offset)
-      if (check) {
+      if (checkFileChanges) {
         const now = await file.stat()
         if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) throw Error('Source file changed')
       }
@@ -210,7 +218,7 @@ export async function openCsv(path: string, options?: FileOptions) {
           if (snapshot) await cleanup(snapshot)
         }
       }
-    }, options)
+    }, { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes })
 
     async function* originalBytes() {
       for (let offset = 0; offset < stat.size;) {
@@ -272,6 +280,7 @@ export async function withCsv<T>(
   options?: FileOptions
 ): Promise<Awaited<T>> {
   if (typeof run !== 'function') throw TypeError('Callback must be second in withCsv(path, callback, options?)')
+  checkExtra(arguments, 3)
   const table = await openCsv(path, options)
   let result
   try {

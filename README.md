@@ -35,7 +35,7 @@ All three ESM entry points export `readRow`, `readRows`, `CsvSyntaxError` and `R
 | `lazy-csv/browser` | File or Blob | `openBlob(blob, options?)` | `LazyTable`, `BlobSource` |
 | `lazy-csv/read` | File or Blob | `openBlob(blob, options?)` | `ReadTable` |
 
-Use `import type` for `Options`, `Source`, `RowId`, `Row`, `RowRange` and `CsvErrorCode` from any entry. Only `lazy-csv` also exports the types `FileOptions` and `ByteReadable`.
+Use `import type` for `Options`, `Source`, `RowId`, `Row`, `RowRange`, `RowIterator` and `CsvErrorCode` from any entry. Only `lazy-csv` also exports the types `FileOptions` and `ByteReadable`.
 
 Row positions are nonnegative safe integers, starting at 0 and counting the header if present. A quoted field can span multiple lines.
 
@@ -63,16 +63,19 @@ console.log(await readRows('cities.csv', [0, 1]))  // [['city', 'value'], ['Toky
 
 `readRow` and `readRows` take `FileOptions` plus an optional `signal` as a third argument. `openCsv`, `withCsv` and both helpers capture their options before opening the file.
 
-The delimiter is never inferred from the filename or content. For TSV, specify it and check the column count. Otherwise each line can read as a single cell and still pass strict validation.
+The delimiter is never inferred from the filename or content. For TSV, specify it and check the column count on every row. A tab-separated header followed by comma-separated data can still pass `validate()`. The [TSV example](examples/tsv-validate.mjs) checks both syntax and row width.
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { readRow } from 'lazy-csv'
+import { withCsv } from 'lazy-csv'
 
 await writeFile('cities.tsv', 'city\tvalue\nTokyo\t1\n', { flag: 'wx' })
-const header = await readRow('cities.tsv', 0, { delimiter: '\t' })
-if (header.length !== 2) throw new Error('expected 2 columns; check the delimiter')
-console.log(header)  // ['city', 'value']
+await withCsv('cities.tsv', async table => {
+  for await (const { cells } of table.rows()) {
+    if (cells.length !== 2) throw new Error('expected 2 columns; check the delimiter')
+    console.log(cells)
+  }
+}, { delimiter: '\t', strict: true })
 ```
 
 Use `withCsv` for edits or repeated lookups.
@@ -160,7 +163,7 @@ try {
 ```
 
 - `rows({ start, end, signal })` returns a lazy async iterator of `Row` objects. It captures the bounds and signal reference at call time. You can still abort that signal. Defaults are 0 and EOF, with `end` exclusive. Bounds must be nonnegative safe integers with start ≤ end or the first pull rejects with `RangeError`. Empty ranges read nothing. Iteration stops at EOF even if start is beyond it.
-- After the first pull, you can replace rows between pulls. Inserting, appending or deleting makes the next fetch throw. Restart at the desired position. Use `break` to stop early.
+- After the first pull, you can replace rows between pulls. Inserting, appending or deleting makes the next `next()` reject, even immediately after the last row of a bounded range. Restart at the desired position. Use `break` to stop early.
 - `maxRowBytes` defaults to `Number.MAX_SAFE_INTEGER`. Before allocating a whole original row for decoding, `getRow` and `rows` compare its byte length (including the file BOM on row 0 and any LF or CRLF) against the limit. A larger row raises `RowTooLargeError` (a `RangeError` with `id`, `bytes` and `limit`), ending that iteration. Later rows remain accessible. Only the same open editable table can use the error's `id` to replace or delete the row. One-shot helpers and positional edits also use `getRow` and can hit this limit. It does not cover edited cells, cache blocks, output or total memory.
 
 To distinguish a row that exceeds `maxRowBytes` from an out-of-range position, check `error instanceof RowTooLargeError` **before** `error instanceof RangeError`. Both checks succeed for an oversized row. An invalid or missing position raises a plain `RangeError`.
@@ -169,7 +172,11 @@ To distinguish a row that exceeds `maxRowBytes` from an out-of-range position, c
 
 On all entries, pass an `AbortSignal` via `readRow(input, n, { signal })` or `readRows(input, positions, { signal })`. A fourth argument causes `TypeError`. Both helpers recheck the signal after `close()`, so aborting during close rejects the whole request once it finishes.
 
-Use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. Invalid options (e.g. `null` or arrays), invalid signals and bare signals in or just after the options slot cause `TypeError`. For `rows`, any extra argument (even `undefined`) causes `TypeError`. The first `next()` reports argument errors or cancellation even for empty ranges.
+Use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. Invalid options (e.g. `null` or arrays), invalid signals and bare signals in the options slot cause `TypeError`. For `rows`, any extra argument (even `undefined`) causes `TypeError`. The first `next()` reports argument errors or cancellation even for empty ranges.
+
+Call `table.rows({ signal }).next()`. Passing a signal or an object with a `signal` key to `next()` rejects with `TypeError` and ends the iteration. To cancel between pulls, abort the original signal. The check also runs when the next pull would finish a bounded range.
+
+JavaScript calls such as `getRow(0, {}, { signal })` and `validate({}, signal)` raise `TypeError` before reading. Table constructors, `openCsv`, `openBlob`, `withCsv`, edits, `stream` and `save` also reject signals and objects with a `signal` key in extra arguments. These operations do not support a `signal` option. Unknown keys in an options object are still ignored.
 
 Operations check for cancellation when dequeued and between reads or rows, rejecting with `signal.reason`. Aborting cannot bypass the queue or interrupt a pending read or synchronous parsing. Retry with a fresh signal or omit it. Indexed rows survive cancellation. Unfinished records may need rescanning.
 
@@ -182,9 +189,10 @@ Operations check for cancellation when dequeued and between reads or rows, rejec
 - For comparisons and `Map` keys **within one table**, include the row kind. Separate lookups may issue different objects for the same row, and an original byte offset can equal an added serial number. Use `const rowKey = id => 'added' in id ? 'added:' + id.added : 'original:' + id.start`. Appending `['Y']` to `"\nX"` gives distinct keys `original:1` for X and `added:1` for Y.
 - On either `LazyTable`, `replaceRow(id, cells)`, `deleteRow(id)`, `insertBefore(id, cells)` and `appendRow(cells)` are synchronous. Inserts and appends return a `RowId`. Cell arrays must contain one or more strings. `insertBefore` inherits the anchor group’s line ending, falling back to LF. Replacement preserves the original terminator.
 - `appendRow` works on empty files and performs no reads. Looking up an appended row by number requires finding the original EOF. Append keeps the original final LF or CRLF style. Without a final newline, new rows are separated with LF and the last stays unterminated. After a literal trailing CR the separator is CRLF to preserve that CR.
-- `stream()` captures edits at call time. Browsers get a `ReadableStream<Uint8Array>`. On Node.js, `ByteReadable` delivers `Uint8Array` chunks to async iteration, `'data'` listeners and operators such as `forEach` and `reduce`. `read()` returns `Uint8Array | null`. For text, assign to `Readable` before calling `setEncoding`.
+- `stream()` captures edits at call time. Browsers get a `ReadableStream<Uint8Array>`. On Node.js, `ByteReadable` delivers `Uint8Array` chunks to async iteration, `'data'` listeners and operators such as `forEach` and `reduce`. `read()` returns `Uint8Array | null`.
+- **Node.js text mode affects every reference.** Given `const bytes = table.stream()` and `const text: Readable = bytes`, calling `text.setEncoding('utf8')` changes the same stream. Even `bytes` now yields strings, although TypeScript still treats it as a `ByteReadable`. Use a fresh `table.stream()` for bytes.
 - Keep the input immutable. Lookups and validations are serialized. If edits shift the requested position during a seek, `getRow` resolves it again. Await reads before editing for predictable ordering.
-- Finish or cancel streams before calling `await table.close()`. Closing waits for accepted lookups, validations, saves and active input reads. New reads, edits and outputs fail once closing starts. Repeated calls return the same promise.
+- Finish or cancel streams before calling `await table.close()`. Node.js `destroy()` and browser `cancel()` stop further source reads for that stream, including retries after short reads. An in-flight read can still finish. Closing waits for accepted lookups, validations, saves and active input reads. New reads, edits and outputs fail once closing starts. Repeated calls return the same promise.
 
 ## Saving and file options
 

@@ -147,15 +147,22 @@ test('iterate a lazy visible half-open range, replace rows, stop early and inter
 })
 
 test('ranges distinguish EOF from input errors and reject structural edits',async()=>{
-  for(const op of ['insert','append','delete']) {
+  for(const end of [1,undefined]) for(const op of ['insert','append','delete']) {
     const t=table('a\nb')
-    const it=t.rows()
+    const it=t.rows({end})
     const {id}=(await it.next()).value
     if(op==='insert') t.insertBefore(id,['x'])
     if(op==='append') t.appendRow(['z'])
     if(op==='delete') t.deleteRow(id)
     await assert.rejects(it.next(),/positions changed/)
+    await t.close()
   }
+  const live=table('a\nb'), controller=new AbortController()
+  const last=live.rows({end:1,signal:controller.signal})
+  await last.next()
+  controller.abort()
+  await assert.rejects(last.next(),{name:'AbortError'})
+  await live.close()
   const t=table('abc')
   for(const range of [{start:-1},{start:2,end:1},{end:1.5},{start:NaN}])
     await assert.rejects(t.rows(range).next(),RangeError)

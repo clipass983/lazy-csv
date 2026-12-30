@@ -1,11 +1,11 @@
 import { TableCore } from './editable.js'
-import type { Options } from './core.js'
+import { checkExtra, type Options } from './core.js'
 import { BlobSource, type BlobInput } from './blob.js'
 export { BlobSource }
 
 export {
   readRow, readRows, CsvSyntaxError, type CsvErrorCode, RowTooLargeError,
-  type Options, type Source, type RowId, type Row, type RowRange
+  type Options, type Source, type RowId, type Row, type RowRange, type RowIterator
 } from './read.js'
 
 /** Editable browser table. Use `openBlob` for a File or Blob, or pass a `Source` to the constructor. */
@@ -16,7 +16,9 @@ export class LazyTable extends TableCore {
    * cancel the stream before closing the table.
    */
   stream(): ReadableStream<Uint8Array> {
-    const iterator = this.chunks()
+    checkExtra(arguments, 0)
+    const abort = new AbortController()
+    const iterator = this.chunks(abort.signal)
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
         const result = await iterator.next()
@@ -24,6 +26,7 @@ export class LazyTable extends TableCore {
         else controller.enqueue(result.value)
       },
       async cancel() {
+        abort.abort()
         await iterator.return()
       }
     }, { highWaterMark: 0 })
@@ -35,6 +38,7 @@ export class LazyTable extends TableCore {
  * bytes. Pass `{ delimiter: '\t' }` for TSV. Await `close()` when done.
  */
 export function openBlob(blob: BlobInput, options?: Options): LazyTable {
+  checkExtra(arguments)
   return new LazyTable(new BlobSource(blob), options)
 }
 

@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Diagnose a bare signal or an object containing `signal` in extra arguments to `getRow`, `validate`, table constructors, `openCsv`, `openBlob`, `withCsv`, edits, `stream` and `save` with a `TypeError` pointing to the supported read options.
+- `rows().next(signal)` and `rows().next({ signal })` now reject with `TypeError`. Use `rows({ signal })`. The new `RowIterator` type also catches these mistakes in TypeScript. Bounded iterators check for structural edits and cancellation even on the pull immediately after the last row.
+- Node.js `destroy()` and browser `cancel()` stop additional source reads, including short-read retries. Pending reads can still finish.
+- Check every logical row in the TSV example. Both READMEs and the Node.js JSDoc explain that calling `setEncoding` via a `Readable` alias also switches the original `ByteReadable` to strings.
 - `rows` captures `start`, `end` and the live `signal` at call time on all three entries. The first `next()` rejects any extra argument (even `undefined`) with `TypeError`. Unknown option keys are still ignored.
 - Node.js `save` reports non-string paths with a `TypeError` suggesting `fileURLToPath`. An insufficient `indexBudgetBytes` now reports the required byte count.
 - Both READMEs explain whole-row re-encoding, when default output can copy malformed input, and how to use `satisfies` with one-shot reads that include `signal`.

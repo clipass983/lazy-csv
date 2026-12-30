@@ -1,5 +1,5 @@
 import { CsvSyntaxError, BareTwo, QuotedTwo, Dialect, Bare, Quoted, Field, Record, checkEnd, invalid } from './dialect.js'
-import { Reader } from './source.js'
+import { Reader, type ReadSignal } from './source.js'
 
 function wordView(data: Uint8Array) {
   // Both the view length and the scan cursor use unsigned 32-bit shifts.
@@ -65,8 +65,7 @@ export class Locator {
   private pos = 0
   private count = 0
   // The sequential hint uses original positions, independent of edits and the frontier.
-  private nextRowIndex = -1
-  private nextRowStart = 0
+  private last?: Span
   parsed = 0
   hits = 0
 
@@ -90,18 +89,18 @@ export class Locator {
   }
 
   // Only the final range can cross the frontier. Validate privately during concurrent seeks.
-  range(from: number, to: number, appending = false): AsyncGenerator<Uint8Array, void> {
+  range(from: number, to: number, signal?: ReadSignal, appending = false): AsyncGenerator<Uint8Array, void> {
     // An open quote at EOF would swallow the separator and appended rows.
-    if ((!this.dialect.strict && !appending) || to <= this.pos) return this.reader.range(from, to)
-    return this.checkedRange(from, to, this.pos, this.count)
+    if ((!this.dialect.strict && !appending) || to <= this.pos) return this.reader.range(from, to, signal)
+    return this.checkedRange(from, to, this.pos, this.count, signal)
   }
 
-  private async *checkedRange(from: number, to: number, frontier: number, row: number) {
+  private async *checkedRange(from: number, to: number, frontier: number, row: number, signal?: ReadSignal) {
     const { transitions } = this.dialect
-    if (!frontier && await this.reader.hasBom(0)) frontier = 3
+    if (!frontier && await this.reader.hasBom(0, false, signal)) frontier = 3
     const cursor = { i: 0 }
     let state = Field
-    for await (const chunk of this.reader.range(from, to)) {
+    for await (const chunk of this.reader.range(from, to, signal)) {
       const words = wordView(chunk)
       cursor.i = Math.max(0, frontier - from)
       while (cursor.i < chunk.length) {
@@ -134,23 +133,13 @@ export class Locator {
     }
   }
 
-  // Publish complete rows only. Interrupted checkpoints stay invisible until replay overwrites them.
-  private publish(start: number, count: number) {
-    if (start > this.pos && start < this.size) {
-      this.pos = start
-      this.count = count
-    }
-  }
-
   async find(index: number, signal?: AbortSignal, bulk = false): Promise<Span | undefined> {
     const { fixed, recent, stride, size } = this
     const { transitions } = this.dialect
     const slot = (index % (recent.length / 3)) * 3
     if (recent.length && recent[slot] === index + 1) {
       this.hits++
-      this.nextRowIndex = index + 1
-      this.nextRowStart = recent[slot+2]
-      return { index, start: recent[slot+1], end: recent[slot+2] }
+      return this.last = { index, start: recent[slot+1], end: recent[slot+2] }
     }
     const extend = index >= this.count
     let pos = this.pos, count = this.count, start = pos, state = Field
@@ -166,8 +155,8 @@ export class Locator {
       start = fixed[lo*2+1]
       state = this.states[lo] * 256
       // A checkpoint inside a long row can beat the sequential hint.
-      if (index === this.nextRowIndex && this.nextRowStart > pos) {
-        pos = start = this.nextRowStart
+      if (this.last?.index === index - 1 && this.last.end > pos) {
+        pos = start = this.last.end
         count = index
         state = Field
       }
@@ -219,7 +208,11 @@ export class Locator {
         pos = base + i
       }
       this.parsed += i
-      if (extend) this.publish(start, count)
+      // Publish complete rows only. Interrupted checkpoints stay invisible until replay overwrites them.
+      if (extend && start > this.pos && start < size) {
+        this.pos = start
+        this.count = count
+      }
     }
     if (pos === size && start < size) {
       checkEnd(state, count, size)
@@ -230,8 +223,7 @@ export class Locator {
       this.count = count
     }
     if (result) {
-      this.nextRowIndex = index + 1
-      this.nextRowStart = result.end
+      this.last = result
       if (recent.length) {
         recent[slot] = index + 1
         recent[slot+1] = result.start

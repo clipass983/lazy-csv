@@ -35,7 +35,7 @@ TypeScript で Node.js 入口（`lazy-csv`）を使うには `@types/node` が�
 | `lazy-csv/browser` | File または Blob | `openBlob(blob, options?)` | `LazyTable`、`BlobSource` |
 | `lazy-csv/read` | File または Blob | `openBlob(blob, options?)` | `ReadTable` |
 
-型 `Options`、`Source`、`RowId`、`Row`、`RowRange`、`CsvErrorCode` は、どの入口からも `import type` で取り込めます。型 `FileOptions` と `ByteReadable` は `lazy-csv` 専用です。
+型 `Options`、`Source`、`RowId`、`Row`、`RowRange`、`RowIterator`、`CsvErrorCode` は、どの入口からも `import type` で取り込めます。型 `FileOptions` と `ByteReadable` は `lazy-csv` 専用です。
 
 行番号は見出しも含めて 0 から数え、非負の安全な整数で指定します。引用符で囲んだセルは複数行にまたがることがあります。
 
@@ -63,16 +63,19 @@ console.log(await readRows('cities.csv', [0, 1]))  // [['city', 'value'], ['Toky
 
 `readRow` と `readRows` は第 3 引数に `FileOptions` の各項目に加えて `signal` を指定できます。この 2 つの関数と `openCsv`、`withCsv` はファイルを開く前に設定を確定します。
 
-区切り文字はファイル名や内容からは判定しません。TSV では区切り文字を明示し、列数を確認してください。指定を忘れると各行が 1 セルとして読まれ、厳密検証も通ってしまうことがあります。
+区切り文字はファイル名や内容からは判定しません。TSV では区切り文字を明示し、全行の列数を確認してください。見出しだけタブ区切りで本文がカンマ区切りでも、`validate()` は成功することがあります。[TSV の検証例](examples/tsv-validate.mjs) では構文と列数の両方を確認します。
 
 ```js
 import { writeFile } from 'node:fs/promises'
-import { readRow } from 'lazy-csv'
+import { withCsv } from 'lazy-csv'
 
 await writeFile('cities.tsv', 'city\tvalue\nTokyo\t1\n', { flag: 'wx' })
-const header = await readRow('cities.tsv', 0, { delimiter: '\t' })
-if (header.length !== 2) throw new Error('expected 2 columns; check the delimiter')
-console.log(header)  // ['city', 'value']
+await withCsv('cities.tsv', async table => {
+  for await (const { cells } of table.rows()) {
+    if (cells.length !== 2) throw new Error('expected 2 columns; check the delimiter')
+    console.log(cells)
+  }
+}, { delimiter: '\t', strict: true })
 ```
 
 編集や繰り返しの取得には `withCsv` を使います。
@@ -160,7 +163,7 @@ try {
 ```
 
 - `rows({ start, end, signal })` は `Row` の非同期イテレーターを返します。範囲とシグナルの参照は呼び出し時に確定し、元のシグナルで中断できます。既定は 0 から EOF までで、`end` は含みません。start ≤ end を満たす非負の安全な整数以外は初回取得時に `RangeError` になります。空範囲は読み込まず、開始位置が EOF を超えても正常終了します。
-- 最初の取得から反復が始まります。取得の合間に置換できますが、挿入・追記・削除をすると次の取得で例外が出ます。必要な位置から再開してください。途中終了には `break` を使います。
+- 最初の取得から反復が始まります。取得の合間に置換できますが、挿入・追記・削除をすると、指定範囲の最終行を取得した直後でも次の `next()` で例外が出ます。必要な位置から再開してください。途中終了には `break` を使います。
 - `maxRowBytes` の既定値は `Number.MAX_SAFE_INTEGER` です。`getRow` と `rows` は元行のデコード用に行全体の領域を確保する前に、行番号 0 の先頭 BOM と各行の終端 LF または CRLF を含めてバイト長を確認します。超過時は `RowTooLargeError`（`id`、`bytes`、`limit` を持つ `RangeError`）が発生し、その反復は終了します。後続行は取得できます。例外の `id` で該当行の置換や削除ができるのは、発行元の編集可能なテーブルが開いている間だけです。単発の読み取りや行番号による編集も `getRow` を使うため、この制限を受けます。編集済みセル、キャッシュ、出力、メモリ使用量全体は対象外です。
 
 `maxRowBytes` 超過と範囲外の行番号を区別するには、`error instanceof RangeError` より**先に** `error instanceof RowTooLargeError` を判定してください。上限超過では両方が真になります。無効な行番号や範囲外の指定では通常の `RangeError` が発生します。
@@ -169,7 +172,11 @@ try {
 
 全入口で `readRow(input, n, { signal })` や `readRows(input, positions, { signal })` に `AbortSignal` を渡せます。第 4 引数は `TypeError` になります。`close()` 後に元のシグナルを再確認するので、終了処理中の中断でも完了を待ってから呼び出し全体が失敗します。
 
-テーブルでは `getRow(n, { signal })`、`rows({ start, end, signal })`、`validate({ signal })` を使います。不正な設定（`null` や配列など）や無効なシグナル、設定の位置や直後に直接渡したシグナルは `TypeError` になります。`rows` は第 2 引数以降があれば `undefined` でも `TypeError` です。空範囲でも引数エラーや中断は最初の `next()` で通知されます。
+テーブルでは `getRow(n, { signal })`、`rows({ start, end, signal })`、`validate({ signal })` を使います。不正な設定（`null` や配列など）や無効なシグナル、設定の位置に直接渡したシグナルは `TypeError` になります。`rows` は第 2 引数以降があれば `undefined` でも `TypeError` です。空範囲でも引数エラーや中断は最初の `next()` で通知されます。
+
+`table.rows({ signal }).next()` のように指定してください。`next()` にシグナルや `signal` キーを持つオブジェクトを渡すと `TypeError` になり、反復が終了します。取得の合間に中断するには、最初に指定したシグナルを中断します。指定範囲の終了を返す直前にも中断を確認します。
+
+JavaScript で `getRow(0, {}, { signal })` や `validate({}, signal)` と書くと、読み込み前に `TypeError` になります。テーブルのコンストラクター、`openCsv`、`openBlob`、`withCsv`、編集メソッド、`stream`、`save` でも、余分な引数にシグナルや `signal` キーを持つオブジェクトを渡すと `TypeError` になります。これらの操作は `signal` オプションに対応していません。設定オブジェクト内の未知のキーは従来どおり無視します。
 
 順番待ちの終了時と読み込み・行処理の合間に中断を確認し、検出時は `signal.reason` で拒否します。順番待ちや進行中の読み込み・同期解析は中断できません。再試行時は新しいシグナルを使うか省略します。確定済みの行境界は索引に残りますが、未完の行は再走査が必要な場合があります。
 
@@ -182,9 +189,10 @@ try {
 - **同じテーブル内**での比較や `Map` のキーには、行の種類を含めます。同じ行を再取得しても別の ID オブジェクトになる場合があり、元行のバイト位置と追加行の通し番号は同じ数値になり得ます。`const rowKey = id => 'added' in id ? 'added:' + id.added : 'original:' + id.start` を使うと、`"\nX"` に `['Y']` を追記した場合も X は `original:1`、Y は `added:1` と区別できます。
 - どちらの `LazyTable` でも `replaceRow(id, cells)`、`deleteRow(id)`、`insertBefore(id, cells)`、`appendRow(cells)` は同期的に実行され、挿入と追記は `RowId` を返します。セルの配列には 1 個以上の文字列が必要です。`insertBefore` は挿入先グループの改行を引き継ぎ、なければ LF を使います。置換は元の終端改行を保ちます。
 - `appendRow` は空ファイルにも使え、読み込みを行いません。追加行を行番号で取得するときは元ファイルの末尾の確定が必要です。追記は元の終端 LF または CRLF を継承します。終端改行なしなら LF で区切り、最終行は改行なしです。末尾がデータの CR なら、その CR を保つため区切りを CRLF にします。
-- `stream()` は呼び出し時点の編集を反映します。ブラウザでは `ReadableStream<Uint8Array>`、Node.js では `ByteReadable` を返します。Node.js の非同期反復、`'data'` リスナー、`forEach` や `reduce` は `Uint8Array` を受け取ります。`read()` の戻り値は `Uint8Array | null` です。テキストが必要なら `Readable` 型に代入してから `setEncoding` を呼びます。
+- `stream()` は呼び出し時点の編集を反映します。ブラウザでは `ReadableStream<Uint8Array>`、Node.js では `ByteReadable` を返します。Node.js の非同期反復、`'data'` リスナー、`forEach` や `reduce` は `Uint8Array` を受け取ります。`read()` の戻り値は `Uint8Array | null` です。
+- **Node.js でのテキストモードへの切り替えはすべての参照に影響します。** `const bytes = table.stream()` を `const text: Readable = bytes` としてから `text.setEncoding('utf8')` を呼ぶと、同じストリームの設定が変わります。元の `bytes` も、TypeScript 上は `ByteReadable` のままですが、実際には文字列を返します。バイト列が必要な場合は改めて `table.stream()` を呼んでください。
 - 入力は変更しないでください。行取得と検証は直列化されます。探索中の編集で指定位置の行が変わると、`getRow` はその位置を再確認します。処理順を確実にするには取得完了後に編集します。
-- 全ストリームの終了またはキャンセル後に `await table.close()` を呼びます。受付済みの行取得・検証・保存と進行中の入力読み込みの完了を待ちます。終了処理の開始後は新しい読み取り・編集・出力はできません。`close()` を繰り返し呼ぶと同じ Promise が返ります。
+- 全ストリームの終了またはキャンセル後に `await table.close()` を呼びます。Node.js の `destroy()` とブラウザの `cancel()` は、そのストリームの追加読み込みを、短い読み取り後の再試行も含めて止めます。進行中の読み込みは完了することがあります。テーブルを閉じる際は受付済みの行取得・検証・保存と進行中の入力読み込みの完了を待ちます。終了処理の開始後は新しい読み取り・編集・出力はできません。`close()` を繰り返し呼ぶと同じ Promise が返ります。
 
 ## 保存とファイルオプション
 

@@ -10,11 +10,15 @@ try {
   const path = join(dir, 'cities.tsv')
   await writeFile(path, 'city\tvalue\nTokyo\t1\nOsaka\t2\n')
 
-  // Validation alone can pass with the wrong delimiter. Check the header too.
+  // validate() checks syntax and UTF-8. Check the width of every logical row too.
   await withCsv(path, async table => {
-    const { cells } = await table.getRow(0)
-    console.log(cells)  // ['city', 'value']
-    if (cells.length !== 2) throw new Error('expected 2 columns; check the delimiter')
+    let row = 0
+    for await (const { cells } of table.rows()) {
+      if (cells.length !== 2) throw new Error(`row ${row}: expected 2 columns; check the delimiter`)
+      if (row === 0) console.log(cells)  // ['city', 'value']
+      row++
+    }
+    if (!row) throw new Error('expected a header')
     console.log('rows:', await table.validate())  // 3, including the header
   }, { delimiter: '\t', strict: true })
 } finally {
