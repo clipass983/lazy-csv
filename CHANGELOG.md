@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 - 2026-12-30
 - Check insertion anchors once and reject invalid cell array lengths before editing.
 - Read positions by index, honor already aborted signals even when their cancellation method returns, and validate BlobSource byte ranges.
 - Reject extra arguments to stream(), unsupported signals in save options and extra primitive edit arguments before I/O or edits.
