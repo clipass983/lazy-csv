@@ -29,7 +29,7 @@ export class Reader {
   reads = 0
   private lastBase = 0
   private lastEnd = 0
-  private lastBuf!: Uint8Array
+  private lastBuf?: Uint8Array
   private bases: Float64Array
   private ends: Float64Array
   private ages: Float64Array
@@ -38,9 +38,12 @@ export class Reader {
   private bulkBase = -1
   private bulkBuf?: Uint8Array
 
-  constructor(private readonly source: Source, readonly block: number, readonly size: number) {
+  readonly block: number
+
+  constructor(private readonly source: Source, block: number, readonly size: number) {
+    this.block = block > 16777216 ? 1048576 : block
     // Regular slots share max(block, 1 MiB). Only 4 KiB ≤ block < 1 MiB adds a bulk block.
-    const slots = block < 4096 ? 1 : Math.max(1, Math.min(16, Math.floor(1048576 / block)))
+    const slots = block < 4096 ? 1 : Math.min(16, Math.floor(1048576 / block)) || 1
     this.bases = new Float64Array(slots)
     this.ends = new Float64Array(slots)
     this.ages = new Float64Array(slots)
@@ -57,6 +60,8 @@ export class Reader {
   async close() {
     this.closed = true
     if (this.active) await new Promise<void>(resolve => { this.drained = resolve })
+    this.bufs.length = 0
+    this.lastBuf = this.bulkBuf = undefined
     await this.source.close?.()
   }
 
@@ -74,7 +79,7 @@ export class Reader {
       return this.bulkBuf!.subarray(offset - base)
     }
     // Consecutive hits leave the same slot most recently used.
-    if (offset >= this.lastBase && offset < this.lastEnd) return this.lastBuf.subarray(offset - this.lastBase)
+    if (offset >= this.lastBase && offset < this.lastEnd) return this.lastBuf!.subarray(offset - this.lastBase)
 
     const { bases, ends, ages, bufs } = this
     let slot = -1, end = offset
@@ -113,7 +118,7 @@ export class Reader {
     this.lastBase = bases[slot]
     this.lastEnd = end
     this.lastBuf = bufs[slot]
-    return this.lastBuf.subarray(offset - this.lastBase)
+    return this.lastBuf!.subarray(offset - this.lastBase)
   }
 
   // After success strict scans are at EOF. A loose rescan starts at byte zero,

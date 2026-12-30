@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Release cached blocks and index arrays on close while retaining final statistics.
+- Use 1 MiB input blocks for `cacheBytes` above 16 MiB to bound allocation on large sources.
+- Let colliding recent rows use a neighboring slot to avoid repeated scans without changing the index budget.
 - Remove empty edit groups when the last insertion is undone so unchanged output stays contiguous.
 - Reject `signal` in `openCsv`, `withCsv` and `openBlob` options. Pass it to a read operation instead. Both Blob entries export `ReadOptions` for one-shot reads.
 - TypeScript now rejects `rows().next(options)` even when the signal property is optional.

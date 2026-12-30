@@ -940,3 +940,45 @@ test('held stream and reader bytes survive one-byte eviction and an in-flight re
     await t.close()
   }
 })
+
+test('close releases input blocks and index arrays but preserves final stats', async () => {
+  const t=table('a\nb\n',{recentRows:2})
+  await t.getRow(1)
+  await t.validate()
+  const stats=t.stats()
+  assert.ok(t.reader.lastBuf && t.reader.bulkBuf && stats.indexBytes)
+  await t.close()
+  assert.deepEqual(t.stats(),stats)
+  assert.equal(t.reader.bufs.length,0)
+  assert.equal(t.reader.lastBuf,undefined)
+  assert.equal(t.reader.bulkBuf,undefined)
+  for (const a of [t.locator.fixed,t.locator.states,t.locator.recent]) assert.equal(a.byteLength,0)
+  await assert.rejects(t.getRow(1),/Closed table/)
+})
+
+test('a huge cache setting bounds reads even on a virtual large input', async () => {
+  const size=Number.MAX_SAFE_INTEGER
+  const t=new LazyTable({size,async read(p,n) {
+    assert.ok(n<=1048576)
+    return new Uint8Array(n).fill(10)
+  }},{cacheBytes:size,indexBudgetBytes:24})
+  assert.deepEqual((await t.getRow(0)).cells,[''])
+  await t.close()
+})
+
+test('two recent slots retain alternating rows with the same remainder', async () => {
+  const input=Array.from({length:128},(_,i)=>String(i).padStart(9,'0')+'\n').join('')
+  async function reads(recentRows) {
+    const t=table(input,{cacheBytes:16,indexBudgetBytes:120,recentRows})
+    await t.getRow(127)
+    const before=t.stats().reads
+    for(let i=0;i<64;i++) {
+      const n=i%2 ? 127 : 125
+      assert.equal(Number((await t.getRow(n)).cells[0]),n)
+    }
+    if(recentRows) assert.equal(t.stats().hits,63)
+    await t.close()
+    return t.stats().reads-before
+  }
+  assert.ok(await reads(2)<=await reads(0))
+})

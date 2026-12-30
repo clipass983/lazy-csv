@@ -28,8 +28,8 @@ export interface Options {
   indexBudgetBytes?: number
   /**
    * Size of one cached input block. Must be positive. Default 65536.
-   * The cache holds up to 16 blocks totaling at most 1 MiB, or a single
-   * larger block. Below 4 KiB it holds one block. From 4 KiB to below
+   * Values over 16 MiB use 1 MiB blocks. The cache holds up to 16 blocks
+   * totaling at most 1 MiB, or a single larger block. Below 4 KiB it holds one block. From 4 KiB to below
    * 1 MiB, `validate()` can use an extra block of up to 1 MiB. A successful
    * validation keeps it only if `strict` is false and the input fits in it.
    */
@@ -178,6 +178,7 @@ export class ReadTable {
    * (`indexedBytes`, `indexedRows`), bytes scanned for lookup and validation
    * including rescans (`parsedBytes`), recent-row hits (`hits`), checkpoint
    * spacing in bytes (`stride`) and resident index array size (`indexBytes`).
+   * After close, reports the final values before release.
    */
   stats() {
     const { reads, bytesRead } = this.reader
@@ -338,7 +339,7 @@ export class ReadTable {
    * calls return the same promise. New reads and edits fail once closing starts.
    */
   close(): Promise<void> {
-    return this.closing ??= Promise.allSettled([this.queue, ...this.outputs]).then(() => this.reader.close())
+    return this.closing ??= Promise.allSettled([this.queue, ...this.outputs]).then(() => this.locator.close())
   }
 }
 

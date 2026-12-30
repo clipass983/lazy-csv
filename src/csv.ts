@@ -61,6 +61,7 @@ export class Locator {
   private fixed: Float64Array
   private states: Uint8Array
   private recent: Float64Array
+  private indexBytes: number
   private stride: number
   private pos = 0
   private count = 0
@@ -81,11 +82,18 @@ export class Locator {
     // State offsets are multiples of 256, so their high byte suffices.
     this.states = new Uint8Array(checkpoints)
     this.recent = new Float64Array(3 * Math.min(size, hot))
+    this.indexBytes = checkpoints * 17 + this.recent.byteLength
+  }
+
+  close() {
+    this.fixed = this.recent = new Float64Array()
+    this.states = new Uint8Array()
+    return this.reader.close()
   }
 
   stats() {
     return { indexedBytes: this.pos, indexedRows: this.count, parsedBytes: this.parsed,
-      hits: this.hits, stride: this.stride, indexBytes: this.fixed.byteLength + this.states.byteLength + this.recent.byteLength }
+      hits: this.hits, stride: this.stride, indexBytes: this.indexBytes }
   }
 
   // Only the final range can cross the frontier. Validate privately during concurrent seeks.
@@ -136,8 +144,12 @@ export class Locator {
   async find(index: number, signal?: AbortSignal, bulk = false): Promise<Span | undefined> {
     const { fixed, recent, stride, size } = this
     const { transitions } = this.dialect
-    const slot = (index % (recent.length / 3)) * 3
-    if (recent.length && recent[slot] === index + 1) {
+    let slot = (index % (recent.length / 3)) * 3
+    // Probe the next slot on collision, protecting the most recent lookup.
+    const other = (slot + 3) % recent.length
+    if (recent[slot] !== index + 1 && (recent[other] === index + 1 || recent[slot] - 1 === this.last?.index))
+      slot = other
+    if (recent[slot] === index + 1) {
       this.hits++
       return this.last = { index, start: recent[slot+1], end: recent[slot+2] }
     }
@@ -222,14 +234,12 @@ export class Locator {
       this.pos = pos
       this.count = count
     }
-    if (result) {
-      this.last = result
-      if (recent.length) {
-        recent[slot] = index + 1
-        recent[slot+1] = result.start
-        recent[slot+2] = result.end
-      }
+    if (result && recent.length) {
+      recent[slot] = index + 1
+      recent[slot+1] = result.start
+      recent[slot+2] = result.end
     }
+    if (result) this.last = result
     return result
   }
 }
