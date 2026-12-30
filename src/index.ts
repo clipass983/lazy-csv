@@ -2,7 +2,7 @@ import paths, { dirname, sep } from 'node:path'
 import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import type { Abortable } from 'node:events'
-import { TableCore } from './editable.js'
+import { TableCore, checkStream } from './editable.js'
 import { checkOptions, checkArgs, checkExtra, rowRequest, type Options, type ReadOptions as CoreReadOptions } from './core.js'
 export { CsvSyntaxError, type CsvErrorCode } from './dialect.js'
 export { RowTooLargeError, type Options, type Source, type RowId, type Row, type RowRange, type RowIterator } from './core.js'
@@ -132,7 +132,7 @@ export class LazyTable extends TableCore {
    * await each overwrite before starting the next one.
    */
   async save(path: string, options: { overwrite?: boolean } = {}): Promise<void> {
-    checkExtra(arguments)
+    checkExtra(arguments, 2, 1, 'pass save options { overwrite }. Pass { signal } to getRow, rows or validate')
     if (typeof path !== 'string') throw TypeError('Expected path string. Use fileURLToPath')
     checkOptions(options, typeof options === 'boolean' ? 'pass { overwrite: true } instead' : 'pass { overwrite }', 'save options')
     const { overwrite = false } = options
@@ -170,7 +170,7 @@ export class LazyTable extends TableCore {
    * this same stream yield strings through every reference, including the original.
    */
   stream(): ByteReadable {
-    checkExtra(arguments, 0)
+    checkStream(arguments)
     // destroy() can run while the generator is awaiting a short source read.
     const chunks = this.chunks({
       throwIfAborted() {

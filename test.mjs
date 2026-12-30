@@ -1468,3 +1468,40 @@ test('extra string arguments fail before edits or reads', async t => {
   assert.equal(csv.stats().reads, 0)
   assert.equal(await text(csv.stream()), 'a\nb')
 })
+
+test('invalid stream and edit arguments fail before reads or edits', async t => {
+  for (const entry of ['lazy-csv', 'lazy-csv/browser']) {
+    const { LazyTable } = await import(entry)
+    const csv = new LazyTable({ size: 1, async read() { return Buffer.from('a') } })
+    t.after(() => csv.close())
+    assert.throws(() => csv.stream(1, 2), { name: 'TypeError', message: /stream.*rows/ })
+    for (const value of [42, false, 0, true, null]) {
+      assert.throws(() => csv.appendRow(['C'], value), /one row/)
+      await assert.rejects(csv.deleteRowAt(0, value), /one row index/)
+    }
+    assert.equal(csv.stats().reads, 0)
+    assert.equal(await text(csv.stream()), 'a')
+  }
+})
+
+test('save rejects signal before overwriting', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'csv-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'out')
+  await writeFile(path, 'old')
+  const csv = table('new')
+  t.after(() => csv.close())
+  for (const options of [{ signal: AbortSignal.abort() }, { overwrite: true, get signal() { assert.fail() } }])
+    await assert.rejects(csv.save(path, options), { name: 'TypeError', message: /signal.*getRow/ })
+  assert.equal(csv.stats().reads, 0)
+  assert.equal(await readFile(path, 'utf8'), 'old')
+})
+
+test('Blob slice must return an ArrayBuffer from arrayBuffer()', async t => {
+  for (const entry of ['lazy-csv/browser', 'lazy-csv/read']) {
+    const { openBlob } = await import(entry)
+    const csv = openBlob({ size: 1, slice: () => ({ arrayBuffer: async () => 1 }) })
+    t.after(() => csv.close())
+    await assert.rejects(csv.getRow(0), { name: 'TypeError', message: /ArrayBuffer/ })
+  }
+})

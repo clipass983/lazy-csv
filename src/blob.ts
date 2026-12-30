@@ -18,6 +18,8 @@ export class BlobSource implements Source {
 
   async read(offset: number, length: number) {
     checkExtra(arguments)
-    return new Uint8Array(await this.blob.slice(offset, offset + length).arrayBuffer())
+    const buffer = await this.blob.slice(offset, offset + length).arrayBuffer()
+    if (Object.prototype.toString.call(buffer) !== '[object ArrayBuffer]') throw TypeError('Expected ArrayBuffer')
+    return new Uint8Array(buffer)
   }
 }

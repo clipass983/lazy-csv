@@ -1,4 +1,4 @@
-import { TableCore } from './editable.js'
+import { TableCore, checkStream } from './editable.js'
 import { checkExtra, type Options } from './core.js'
 import { BlobSource, type BlobInput } from './blob.js'
 export { BlobSource }
@@ -16,7 +16,7 @@ export class LazyTable extends TableCore {
    * cancel the stream before closing the table.
    */
   stream(): ReadableStream<Uint8Array> {
-    checkExtra(arguments, 0)
+    checkStream(arguments)
     const abort = new AbortController()
     const iterator = this.chunks(abort.signal)
     return new ReadableStream<Uint8Array>({

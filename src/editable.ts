@@ -56,8 +56,7 @@ export class TableCore extends ReadTable {
 
   /** Delete the row at zero-based position `n` via `getRow`. Await positional edits in order. */
   async deleteRowAt(n: number) {
-    if (typeof arguments[1] === 'number') throw TypeError('pass one row index')
-    checkEdit(arguments, 1)
+    checkEdit(arguments, 1, 'pass one row index')
     this.deleteRow((await this.getRow(n)).id)
   }
 
@@ -87,7 +86,7 @@ export class TableCore extends ReadTable {
   /** Delete the row with this ID, wherever it has shifted. Synchronous. */
   deleteRow(id: RowId) {
     this.checkId(id, 'deleteRow')
-    checkEdit(arguments, 1)
+    checkEdit(arguments, 1, 'pass one row ID')
     this.edits.change(id, null)
     this.revision++
   }
@@ -191,8 +190,13 @@ export class TableCore extends ReadTable {
   }
 }
 
-function checkEdit(args: IArguments, start = 2) {
+function checkEdit(args: IArguments, start = 2, hint = 'pass all cells in one row array') {
   for (let i = start; i < args.length; i++)
-    if (typeof args[i] === 'string') throw TypeError('pass all cells in one row array')
+    if (args[i] !== undefined && (!args[i] || typeof args[i] !== 'object')) throw TypeError(hint)
   checkExtra(args, start)
+}
+
+export function checkStream(args: IArguments) {
+  checkExtra(args, 0)
+  if (args.length) throw TypeError('stream() takes no arguments. Use rows({ start, end })')
 }

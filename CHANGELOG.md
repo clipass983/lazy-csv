@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Reject extra arguments to stream(), unsupported signals in save options and extra primitive edit arguments before I/O or edits.
+- Reject invalid Blob slice results instead of interpreting numbers as zero-filled buffers.
 - Stop pending `rows()` reads on structural edits so later CSV errors cannot mask invalidation.
 - Reject numeric `next()` arguments in TypeScript and at runtime. Clarify that `rows()` bounds count visible rows while original row IDs use byte offsets.
 - Release the input source and edits on close while keeping final statistics.
