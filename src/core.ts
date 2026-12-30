@@ -76,7 +76,7 @@ export interface RowRange {
 /** Async generator returned by `rows({ signal })`. Call `next()` to pull each row. */
 export interface RowIterator extends AsyncGenerator<Row, void> {
   /** Ordinary generator inputs are ignored. Pass cancellation options to `rows`. */
-  next<T>(...args: [] | [value: T extends AbortSignal | { signal: unknown } ? never : T]):
+  next<T>(...args: [] | [value: T extends AbortSignal ? never : 'signal' extends keyof T ? never : T]):
     Promise<IteratorResult<Row, void>>
 }
 

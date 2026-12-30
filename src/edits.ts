@@ -63,10 +63,7 @@ class AddedRows {
     block.rows.splice(block.rows.indexOf(entry), 1)
     this.length--
     for (let i = index + 1; i < this.blocks.length; i++) this.blocks[i].start--
-    if (!block.rows.length) {
-      this.blocks.splice(index, 1)
-      return
-    }
+    if (!block.rows.length) return void this.blocks.splice(index, 1)
     // Merge adjacent small blocks to bound fragmentation under churn.
     const left = this.blocks[index - 1]
     const first = left && left.rows.length + block.rows.length <= capacity ? index - 1 : index
@@ -81,6 +78,7 @@ class AddedRows {
   }
 
   snapshot() {
+    if (!this.length) return emptySnapshot
     const result: string[][] = []
     for (const block of this.blocks) for (const row of block.rows) result.push(row.cells)
     return result
@@ -89,7 +87,7 @@ class AddedRows {
 
 // Copy on first insertion. Replacement and deletion groups share this list.
 const emptyRows = new AddedRows()
-const emptySnapshot: readonly string[][] = Object.freeze([])
+const emptySnapshot: readonly string[][] = []
 
 // Only structural edits affect the AVL subtree deltas from original row counts.
 type Shift = { group: Group; left?: Shift; right?: Shift; height: number; delta: number }
@@ -103,35 +101,35 @@ function update(node: Shift) {
   return node
 }
 
-function rotateLeft(node: Shift) {
-  const pivot = node.right!
-  node.right = pivot.left
-  pivot.left = update(node)
+type Side = 'left' | 'right'
+function rotate(node: Shift, side: Side, other: Side) {
+  const pivot = node[other]!
+  node[other] = pivot[side]
+  pivot[side] = update(node)
   return update(pivot)
 }
 
-function rotateRight(node: Shift) {
-  const pivot = node.left!
-  node.left = pivot.right
-  pivot.right = update(node)
-  return update(pivot)
-}
-
-function adjust(node: Shift | undefined, group: Group): Shift {
-  if (!node) return update({ group, left: undefined, right: undefined, height: 1, delta: 0 })
-  if (group === node.group) return update(node)
-  if (group.span.index < node.group.span.index) node.left = adjust(node.left, group)
-  else node.right = adjust(node.right, group)
-  const balance = height(node.left) - height(node.right)
-  if (balance > 1) {
-    const child = node.left!
-    if (height(child.left) < height(child.right)) node.left = rotateLeft(child)
-    return rotateRight(node)
+function adjust(node: Shift | undefined, group: Group, remove = false): Shift | undefined {
+  if (!node) return update({ group, height: 1, delta: 0 })
+  if (group === node.group) {
+    if (!remove) return update(node)
+    if (!node.left || !node.right) return node.left ?? node.right
+    // Replace a two-child node with its in-order successor, then rebalance on return.
+    let next = node.right
+    while (next.left) next = next.left
+    node.group = next.group
+    node.right = adjust(node.right, next.group, true)
+  } else {
+    const side = group.span.index < node.group.span.index ? 'left' : 'right'
+    node[side] = adjust(node[side], group, remove)
   }
-  if (balance < -1) {
-    const child = node.right!
-    if (height(child.right) < height(child.left)) node.right = rotateRight(child)
-    return rotateLeft(node)
+  const balance = height(node.left) - height(node.right)
+  if (Math.abs(balance) > 1) {
+    const side = balance > 0 ? 'left' : 'right'
+    const other = balance > 0 ? 'right' : 'left'
+    const child = node[side]!
+    if (height(child[side]) < height(child[other])) node[side] = rotate(child, side, other)
+    return rotate(node, other, side)
   }
   return update(node)
 }
@@ -216,7 +214,11 @@ export class Edits {
       const list = group?.before ?? this.tail
       list.remove(entry)
       this.added.delete(id)
-      if (group) this.shifts = adjust(this.shifts, group)
+      if (group) {
+        const remove = !list.length && group.replacement === undefined
+        if (remove) this.groups.delete(group.span.start)
+        this.shifts = adjust(this.shifts, group, remove)
+      }
     } else {
       const group = this.original(id)
       group.replacement = cells
@@ -230,7 +232,7 @@ export class Edits {
         .map(g => ({
           span: g.span,
           replacement: g.replacement,
-          before: g.before.length ? g.before.snapshot() : emptySnapshot
+          before: g.before.snapshot()
         })),
       tail: this.tail.snapshot()
     }

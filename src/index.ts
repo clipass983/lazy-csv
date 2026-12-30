@@ -188,7 +188,11 @@ export class LazyTable extends TableCore {
  * reject with `EISDIR`.
  */
 export async function openCsv(path: string, options: FileOptions = {}) {
-  checkExtra(arguments)
+  checkExtra(arguments, 1)
+  return openFile(path, options)
+}
+
+async function openFile(path: string, options: FileOptions = {}) {
   checkOptions(options)
   const { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes, checkFileChanges } = options
   if (checkFileChanges !== undefined && typeof checkFileChanges !== 'boolean')
@@ -289,8 +293,12 @@ export async function withCsv<T>(
   options?: FileOptions
 ): Promise<Awaited<T>> {
   if (typeof run !== 'function') throw TypeError('Callback must be second in withCsv(path, callback, options?)')
-  checkExtra(arguments, 3)
-  const table = await openCsv(path, options)
+  checkExtra(arguments)
+  return runFile<T>(path, run, options)
+}
+
+async function runFile<T>(path: string, run: (table: LazyTable) => T | PromiseLike<T>, options?: FileOptions): Promise<Awaited<T>> {
+  const table = await openFile(path, options)
   let result
   try {
     result = await run(table)
@@ -317,7 +325,7 @@ export async function withCsv<T>(
 export async function readRows(path: string, positions: readonly number[], options?: ReadOptions<FileOptions>) {
   checkArgs(arguments.length)
   const { read, signal } = rowRequest(positions, options)
-  const rows = await withCsv(path, read, options)
+  const rows = await runFile(path, read, options)
   signal?.throwIfAborted()
   return rows
 }

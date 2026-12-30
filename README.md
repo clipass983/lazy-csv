@@ -47,7 +47,7 @@ Pass an object such as `{ delimiter: '\t' }`. A bare tab string raises `TypeErro
 
 Unknown keys like `delimeter` are ignored at runtime. In TypeScript, check object literals for typos with `satisfies`.
 
-- For `openCsv` and `withCsv` use `satisfies FileOptions`. For `openBlob` and custom sources use `satisfies Options`. Neither type includes `signal`.
+- For `openCsv` and `withCsv` use `satisfies FileOptions`. For `openBlob` and custom sources use `satisfies Options`. Neither type includes `signal`. `openCsv`, `withCsv` and `openBlob` raise `TypeError` if the options object has a `signal` key, even when passed through a variable.
 - For one-shot reads on any entry, use the third parameter type, e.g. `const options = { delimiter: '\t', signal } satisfies Parameters<typeof readRow>[2]`. For `readRows` use `satisfies Parameters<typeof readRows>[2]`.
 
 ## Node.js
@@ -105,7 +105,7 @@ If either `fn` or `close()` fails on its own, `withCsv` rejects with the origina
 
 ## Browser
 
-Use a bundler or import map that resolves `lazy-csv/browser` and `lazy-csv/read`. On both entries, `readRow`, `readRows` and `openBlob` require a File or Blob and accept optional `Options`. A path string raises `TypeError`. For paths, `withCsv` or `save`, use `lazy-csv` on Node.js. Both versions of `openBlob` return immediately without reading bytes. For edits, use `lazy-csv/browser`.
+Use a bundler or import map that resolves `lazy-csv/browser` and `lazy-csv/read`. On both entries, `readRow`, `readRows` and `openBlob` require a File or Blob. `openBlob` accepts optional `Options`. The one-shot functions `readRow` and `readRows` accept optional `ReadOptions` (`Options` plus `signal?: AbortSignal`). A path string raises `TypeError`. For paths, `withCsv` or `save`, use `lazy-csv` on Node.js. Both versions of `openBlob` return immediately without reading bytes. For edits, use `lazy-csv/browser`.
 
 ```js
 import { openBlob, readRow } from 'lazy-csv/browser'

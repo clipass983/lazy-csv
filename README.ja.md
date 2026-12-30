@@ -47,7 +47,7 @@ TypeScript で Node.js 入口（`lazy-csv`）を使うには `@types/node` が�
 
 `delimeter` など未知のキーは実行時に無視されます。TypeScript では設定のオブジェクトリテラルに `satisfies` を付けて誤記を検出できます。
 
-- `openCsv`・`withCsv` には `satisfies FileOptions`、`openBlob` や独自の入力元には `satisfies Options` を使います。どちらの型も `signal` を含みません。
+- `openCsv`・`withCsv` には `satisfies FileOptions`、`openBlob` や独自の入力元には `satisfies Options` を使います。どちらの型も `signal` を含みません。`openCsv`、`withCsv`、`openBlob` に `signal` キーを持つ設定オブジェクトを渡すと、変数経由でも `TypeError` になります。
 - 単発の読み取りでは、どの入口でも第 3 引数の型を使います。例えば `const options = { delimiter: '\t', signal } satisfies Parameters<typeof readRow>[2]` と書けます。`readRows` には `satisfies Parameters<typeof readRows>[2]` を使います。
 
 ## Node.js
@@ -105,7 +105,7 @@ await withCsv('input.csv', async table => {
 
 ## ブラウザ
 
-`lazy-csv/browser` と `lazy-csv/read` を解決できるバンドラーまたはインポートマップを使います。どちらの入口でも `readRow`、`readRows`、`openBlob` には File または Blob が必須で、任意の `Options` を指定できます。パス文字列を渡すと `TypeError` になります。パス指定、`withCsv`、`save` には Node.js の `lazy-csv` を使います。両方の `openBlob` がデータを読み込まずにテーブルを同期的に返します。編集する場合は `lazy-csv/browser` を使います。
+`lazy-csv/browser` と `lazy-csv/read` を解決できるバンドラーまたはインポートマップを使います。どちらの入口でも `readRow`、`readRows`、`openBlob` には File または Blob が必須です。`openBlob` には `Options`、単発読み取りの `readRow` と `readRows` には `ReadOptions`（`Options` に `signal?: AbortSignal` を追加）を任意で指定できます。パス文字列を渡すと `TypeError` になります。パス指定、`withCsv`、`save` には Node.js の `lazy-csv` を使います。両方の `openBlob` がデータを読み込まずにテーブルを同期的に返します。編集する場合は `lazy-csv/browser` を使います。
 
 ```js
 import { openBlob, readRow } from 'lazy-csv/browser'

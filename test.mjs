@@ -976,12 +976,15 @@ test('extra signals cannot open a table, run a callback or write a file', async 
   const signal = AbortSignal.abort()
   const hint = { name: 'TypeError', message: /signal.*getRow/i }
   for (const extra of [signal, { signal }, { get signal() { assert.fail() } }]) {
+    await assert.rejects(openCsv(path, extra), hint)
+    await assert.rejects(withCsv(path, assert.fail, extra), hint)
     await assert.rejects(openCsv(path, {}, extra), hint)
     await assert.rejects(withCsv(path, assert.fail, {}, undefined, extra), hint)
     await assert.rejects(csv.save(path, { overwrite: true }, extra), hint)
     assert.throws(() => new LazyTable(source, {}, extra), hint)
     for (const entry of ['lazy-csv/browser', 'lazy-csv/read']) {
       const { openBlob, ReadTable, LazyTable } = await import(entry)
+      assert.throws(() => openBlob(blob, extra), hint)
       assert.throws(() => openBlob(blob, {}, extra), hint)
       const Table = ReadTable ?? LazyTable
       assert.throws(() => new Table(source, {}, extra), hint)

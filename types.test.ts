@@ -195,6 +195,9 @@ function rowIterator(table: LazyTable | BrowserTable | ReadTable, signal: AbortS
   rows.next()
   rows.next(undefined)
   rows.next(1)
+  const options: import('lazy-csv/browser').ReadOptions = { signal }
+  // @ts-expect-error optional signal keys are also checked at runtime
+  rows.next(options)
   rows.next({ metadata: true })
   // @ts-expect-error pass the signal to rows()
   rows.next({ signal })

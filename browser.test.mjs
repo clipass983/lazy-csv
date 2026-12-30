@@ -657,3 +657,36 @@ for (const mode of ['abort', 'destroy', 'cancel']) {
     assert.equal(reads, 0)
   })
 }
+
+test('undoing insertions restores contiguous output and allows reusing anchors', async t => {
+  const model = Array.from({ length: 10000 }, (_, i) => String(i))
+  const csv = openBlob(new Blob([model.join('\n') + '\n']))
+  t.after(() => csv.close())
+  const chunks = async () => {
+    const output = []
+    for await (const chunk of csv.stream()) output.push(chunk)
+    assert.equal(Buffer.concat(output).toString(), model.join('\n') + '\n')
+    return output.length
+  }
+  assert.equal(await chunks(), 1)
+  const anchors = []
+  for await (const row of csv.rows()) anchors.push(row.id)
+  const ids = anchors.map(id => csv.insertBefore(id, ['temp']))
+  // Visit every key in a different order to exercise internal AVL deletions.
+  for (let i = 0; i < ids.length; i++) csv.deleteRow(ids[i * 7919 % ids.length])
+  assert.equal(await chunks(), 1)
+  csv.replaceRow(anchors[7], ['changed'])
+  model[7] = 'changed'
+  for (const i of [7, 3]) {
+    const id = csv.insertBefore(anchors[i], ['temp'])
+    if (i === 3) {
+      csv.deleteRow(anchors[i])
+      model.splice(i, 1)
+    }
+    csv.deleteRow(id)
+  }
+  csv.insertBefore(anchors[7], ['new'])
+  model.splice(6, 0, 'new')
+  for (let i = 0; i < 10; i++) assert.deepEqual((await csv.getRow(i)).cells, [model[i]])
+  await chunks()
+})

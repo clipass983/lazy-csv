@@ -5,7 +5,7 @@ export { BlobSource }
 
 export {
   readRow, readRows, CsvSyntaxError, type CsvErrorCode, RowTooLargeError,
-  type Options, type Source, type RowId, type Row, type RowRange, type RowIterator
+  type ReadOptions, type Options, type Source, type RowId, type Row, type RowRange, type RowIterator
 } from './read.js'
 
 /** Editable browser table. Use `openBlob` for a File or Blob, or pass a `Source` to the constructor. */
@@ -38,7 +38,7 @@ export class LazyTable extends TableCore {
  * bytes. Pass `{ delimiter: '\t' }` for TSV. Await `close()` when done.
  */
 export function openBlob(blob: BlobInput, options?: Options): LazyTable {
-  checkExtra(arguments)
+  checkExtra(arguments, 1)
   return new LazyTable(new BlobSource(blob), options)
 }
 

@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Remove empty edit groups when the last insertion is undone so unchanged output stays contiguous.
+- Reject `signal` in `openCsv`, `withCsv` and `openBlob` options. Pass it to a read operation instead. Both Blob entries export `ReadOptions` for one-shot reads.
+- TypeScript now rejects `rows().next(options)` even when the signal property is optional.
 - Node.js streams emit `error` when a source read rejects with a falsy reason. The error retains the reason as `cause`.
 - Prevent another source read when a `Source.size` getter triggers abort, destroy or cancel.
 - Diagnose a bare signal or an object containing `signal` in extra arguments to `getRow`, `validate`, table constructors, `openCsv`, `openBlob`, `withCsv`, edits, `stream` and `save` with a `TypeError` pointing to the supported read options.
