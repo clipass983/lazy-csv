@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Stop pending `rows()` reads on structural edits so later CSV errors cannot mask invalidation.
+- Reject numeric `next()` arguments in TypeScript and at runtime. Clarify that `rows()` bounds count visible rows while original row IDs use byte offsets.
 - Release the input source and edits on close while keeping final statistics.
 - Limit temporary strings when decoding fields with many escaped quotes.
 - Avoid evicting the next block when reading short rows across a single-slot cache boundary.

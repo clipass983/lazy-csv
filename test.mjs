@@ -422,7 +422,10 @@ test('rows next preserves generator control flow and queues misplaced signals', 
   assert.equal(csv.stats().indexedRows, 2)
 
   const early = csv.rows()
-  await early.next(1)
+  const numeric = csv.rows()
+  await assert.rejects(numeric.next(1), TypeError)
+  assert.equal((await numeric.next()).done, true)
+  await early.next()
   assert.deepEqual(await early.return('stop'), { done: true, value: 'stop' })
   assert.equal((await early.next()).done, true)
   const failure = Error('stop')

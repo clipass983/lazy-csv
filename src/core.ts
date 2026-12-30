@@ -1,5 +1,5 @@
 import { Dialect } from './dialect.js'
-import { Reader, type Source } from './source.js'
+import { Reader, type ReadSignal, type Source } from './source.js'
 import { Locator, parse } from './csv.js'
 import type { Edits, RowId } from './edits.js'
 export type { RowId, Source }
@@ -62,6 +62,7 @@ export interface Row {
 
 /**
  * Range for `rows()`. Positions are zero-based and include the header.
+ * Use visible row positions. RowId.start and RowId.end are byte offsets.
  * Use nonnegative safe integers with `start <= end`.
  */
 export interface RowRange {
@@ -73,13 +74,13 @@ export interface RowRange {
   signal?: AbortSignal
 }
 
-type NextValue<T> = T extends readonly unknown[] | AbortSignal ? never :
+type NextValue<T> = T extends number | readonly unknown[] | AbortSignal ? never :
   T extends object ? Extract<keyof Options | keyof RowRange | 'checkFileChanges' | 'overwrite' | 'added', keyof T> extends never
     ? T : never : T
 
 /** Async generator returned by `rows({ signal })`. Call `next()` to pull each row. */
 export interface RowIterator extends AsyncGenerator<Row, void> {
-  /** Ordinary generator inputs are ignored. Pass cancellation options to `rows`. */
+  /** Numbers are rejected. Pass row positions to `rows`. Pass cancellation options to `rows`. */
   next<T>(...args: [] | [value: NextValue<T>]):
     Promise<IteratorResult<Row, void>>
 }
@@ -217,7 +218,7 @@ export class ReadTable {
    * bounds (end exclusive) and signal at call time. The first pull rejects
    * extra arguments, malformed options and invalid signals with `TypeError`,
    * and invalid bounds with `RangeError`. Pass the signal to `rows`.
-   * Passing a row ID to `rows` or an array, signal or options object to
+   * Passing a row ID to `rows` or a number, array, signal or options object to
    * `next` rejects with `TypeError`.
    * EOF ends iteration even if `start` is beyond it. On editable tables,
    * replacements between pulls are allowed. Structural edits invalidate
@@ -236,6 +237,7 @@ export class ReadTable {
       const { next } = iterator
       iterator.next = function (value?: unknown) {
         try {
+          if (typeof value === 'number') throw TypeError(hint)
           checkExtra(arguments, 0, 0, hint)
         } catch (error) {
           return this.throw(error)
@@ -261,9 +263,14 @@ export class ReadTable {
       signal?.throwIfAborted()
       if (revision !== this.revision) throw Error('Row positions changed during iteration')
     }
+    const guard = { throwIfAborted: verify }
     for (let i = start; i < (end ?? Number.MAX_SAFE_INTEGER + 1); i++) {
-      const row = await this.lookup(i, signal)
-      verify()
+      let row
+      try {
+        row = await this.lookup(i, guard)
+      } finally {
+        verify() // A queued edit can also invalidate a failed lookup.
+      }
       if (!row) return
       yield row
       verify() // Also check the pull that reaches the exclusive end.
@@ -298,7 +305,7 @@ export class ReadTable {
     return revision !== this.revision && this.edits?.shiftAt(n) !== shift
   }
 
-  private lookup(n: number, signal?: AbortSignal): Promise<Row | undefined> {
+  private lookup(n: number, signal?: ReadSignal): Promise<Row | undefined> {
     return this.enqueue(async () => {
       signal?.throwIfAborted()
       if (!validIndex(n))

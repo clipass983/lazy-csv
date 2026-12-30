@@ -164,7 +164,7 @@ export class Reader {
   }
 
   // Internal view for decoding. Never expose the cache itself to stream users.
-  async row(start: number, end: number, signal?: AbortSignal) {
+  async row(start: number, end: number, signal?: ReadSignal) {
     const length = end - start
     // Keep the new block hot when a row straddles the only cache slot.
     if (length <= this.block && this.bases.length === 1 && start < this.lastBase && end > this.lastBase && end <= this.lastEnd)

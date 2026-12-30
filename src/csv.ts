@@ -141,7 +141,7 @@ export class Locator {
     }
   }
 
-  async find(index: number, signal?: AbortSignal, bulk = false): Promise<Span | undefined> {
+  async find(index: number, signal?: ReadSignal, bulk = false): Promise<Span | undefined> {
     const { fixed, recent, stride, size } = this
     const { transitions } = this.dialect
     let slot = (index % (recent.length / 3)) * 3

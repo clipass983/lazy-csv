@@ -174,6 +174,28 @@ test('ranges distinguish EOF from input errors and reject structural edits',asyn
   await assert.rejects(broken.rows().next(),/source failure/)
 })
 
+test('rows stops at the first short read invalidated by an edit before malformed CSV', async () => {
+  const bytes = Buffer.from('ok\nb"ad\n')
+  let reads = 0
+  const t = new LazyTable({ size: bytes.length, async read(p) {
+    if (++reads === 1) t.appendRow(['tail'])
+    return bytes.subarray(p, p + 1)
+  } }, { strict: true })
+  const rows = t.rows({ start: 1 })
+  await assert.rejects(rows.next(), /positions changed/)
+  assert.equal(reads, 1)
+  assert.equal((await rows.next()).done, true)
+  await assert.rejects(t.getRow(1), /BARE_QUOTE/)
+})
+
+test('queued rows detects structural edits before reading', async () => {
+  const t = table('a\n')
+  const pull = t.rows().next()
+  t.appendRow(['tail'])
+  await assert.rejects(pull, /positions changed/)
+  assert.equal(t.stats().reads, 0)
+})
+
 test('abort a short read midway through a cold seek, then resume correctly',async()=>{
   const controller=new AbortController()
   const bytes=Buffer.from('a\n'.repeat(900))

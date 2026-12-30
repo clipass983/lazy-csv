@@ -194,6 +194,7 @@ function rowIterator(table: LazyTable | BrowserTable | ReadTable, signal: AbortS
   const read: import('lazy-csv/read').RowIterator = web
   rows.next()
   rows.next(undefined)
+  // @ts-expect-error numeric positions belong on rows()
   rows.next(1)
   const options: import('lazy-csv/browser').ReadOptions = { signal }
   // @ts-expect-error optional signal keys are also checked at runtime

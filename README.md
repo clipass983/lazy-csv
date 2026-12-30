@@ -175,7 +175,7 @@ try {
 }
 ```
 
-- `rows({ start, end, signal })` returns a lazy async iterator of `Row` objects. It captures the bounds and signal reference at call time. You can still abort that signal. Defaults are 0 and EOF, with `end` exclusive. Bounds must be nonnegative safe integers with start ≤ end or the first pull rejects with `RangeError`. Empty ranges read nothing. Iteration stops at EOF even if start is beyond it.
+- `rows({ start, end, signal })` returns a lazy async iterator of `Row` objects. Use current zero-based row numbers for `start` and `end`. Never copy `id.start` and `id.end` into these options. They count bytes in the original input. It captures the bounds and signal reference at call time. You can still abort that signal. Defaults are 0 and EOF, with `end` exclusive. Bounds must be nonnegative safe integers with start ≤ end or the first pull rejects with `RangeError`. Empty ranges read nothing. Iteration stops at EOF even if start is beyond it.
 - After the first pull, you can replace rows between pulls. Inserting, appending or deleting makes the next `next()` reject, even immediately after the last row of a bounded range. Restart at the desired position. Use `break` to stop early.
 - `maxRowBytes` defaults to `Number.MAX_SAFE_INTEGER`. Before allocating a whole original row for decoding, `getRow` and `rows` compare its byte length (including the file BOM on row 0 and any LF or CRLF) against the limit. A larger row raises `RowTooLargeError` (a `RangeError` with `id`, `bytes` and `limit`), ending that iteration. Later rows remain accessible. Only the same open editable table can use the error's `id` to replace or delete the row. One-shot helpers and positional edits also use `getRow` and can hit this limit. It does not cover edited cells, cache blocks, output or total memory.
 
@@ -187,7 +187,7 @@ On all entries, pass an `AbortSignal` via `readRow(input, n, { signal })` or `re
 
 Use `getRow(n, { signal })`, `rows({ start, end, signal })` or `validate({ signal })`. Invalid options (e.g. `null` or arrays), invalid signals and bare signals in the options slot cause `TypeError`. For `rows`, any extra argument (even `undefined`) causes `TypeError`. The first `next()` reports argument errors or cancellation even for empty ranges.
 
-Call `table.rows({ signal }).next()`. Passing an array, a signal or an object with option keys such as `start`, `end` or `signal` to `next()` rejects with `TypeError` and ends the iteration. To cancel between pulls, abort the original signal. The check also runs when the next pull would finish a bounded range.
+Call `table.rows({ signal }).next()`. Passing a number, an array, a signal or an object with option keys such as `start`, `end` or `signal` to `next()` rejects with `TypeError` and ends the iteration. To cancel between pulls, abort the original signal. The check also runs when the next pull would finish a bounded range.
 
 JavaScript calls such as `getRow(0, {}, { signal })` and `validate({}, signal)` raise `TypeError` before reading. Table constructors, `openCsv`, `openBlob`, `withCsv`, edits, `stream` and `save` also reject signals and objects with a `signal` key in extra arguments. These operations do not support a `signal` option. Unknown keys in an options object are still ignored.
 
