@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Release the input source and edits on close while keeping final statistics.
+- Limit temporary strings when decoding fields with many escaped quotes.
+- Avoid evicting the next block when reading short rows across a single-slot cache boundary.
 - Reject row IDs passed to `rows()` and diagnose misplaced options and arrays in `next()` types.
 - Export Node `ReadOptions` and clarify syntax error precedence for `readRow` and `readRows`.
 - Resolve Windows drive-relative save destinations against the drive’s working directory.

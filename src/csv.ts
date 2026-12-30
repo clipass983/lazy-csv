@@ -251,13 +251,22 @@ export function parse(text: string, delimiter: string, span: Span) {
     let value = ''
     if (text[i] === '"') {
       ++i
+      // Flatten batches so each escaped quote doesn't retain a rope node.
+      const parts: string[] = []
       for (;;) {
         const quote = text.indexOf('"', i)
         if (quote < 0) throw new CsvSyntaxError('UNCLOSED_QUOTE', span.index, span.end)
-        value += text.slice(i, quote)
+        const part = text.slice(i, quote)
         i = quote + 1
-        if (text[i] !== '"') break
-        value += '"'
+        if (text[i] !== '"') {
+          value += parts.join('') + part
+          break
+        }
+        parts.push(part, '"')
+        if (parts.length === 8192) {
+          value += parts.join('')
+          parts.length = 0
+        }
         ++i
       }
     }

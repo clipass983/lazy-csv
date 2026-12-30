@@ -40,7 +40,7 @@ export class Reader {
 
   readonly block: number
 
-  constructor(private readonly source: Source, block: number, readonly size: number) {
+  constructor(private source: Source | undefined, block: number, readonly size: number) {
     this.block = block > 16777216 ? 1048576 : block
     // Regular slots share max(block, 1 MiB). Only 4 KiB ≤ block < 1 MiB adds a bulk block.
     const slots = block < 4096 ? 1 : Math.min(16, Math.floor(1048576 / block)) || 1
@@ -50,7 +50,7 @@ export class Reader {
   }
 
   private checkSize() {
-    if (this.source.size !== this.size) throw Error('Source size changed')
+    if (this.source!.size !== this.size) throw Error('Source size changed')
   }
 
   private closed = false
@@ -62,7 +62,9 @@ export class Reader {
     if (this.active) await new Promise<void>(resolve => { this.drained = resolve })
     this.bufs.length = 0
     this.lastBuf = this.bulkBuf = undefined
-    await this.source.close?.()
+    const { source } = this
+    this.source = undefined
+    await source?.close?.()
   }
 
   async at(offset: number, compact = false, signal?: ReadSignal, bulk = false) {
@@ -136,7 +138,7 @@ export class Reader {
     this.active++
     try {
       for (let n = 0; n < length;) {
-        const part = await this.source.read(base + n, length - n)
+        const part = await this.source!.read(base + n, length - n)
         this.reads++
         this.checkSize()
         const count = arrayKind.call(part) === 'Uint8Array' && arrayLength.call(part)
@@ -164,6 +166,9 @@ export class Reader {
   // Internal view for decoding. Never expose the cache itself to stream users.
   async row(start: number, end: number, signal?: AbortSignal) {
     const length = end - start
+    // Keep the new block hot when a row straddles the only cache slot.
+    if (length <= this.block && this.bases.length === 1 && start < this.lastBase && end > this.lastBase && end <= this.lastEnd)
+      return this.load(start, length, signal)
     let result
     for (let n = 0;;) {
       const part = (await this.at(start + n, length <= 4096, signal)).subarray(0, length - n)

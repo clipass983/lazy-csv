@@ -690,3 +690,35 @@ test('undoing insertions restores contiguous output and allows reusing anchors',
   for (let i = 0; i < 10; i++) assert.deepEqual((await csv.getRow(i)).cells, [model[i]])
   await chunks()
 })
+
+test('close releases Blob and edits and retains statistics', async () => {
+  const table = openBlob(new Blob(['original']))
+  const { id } = await table.getRow(0)
+  table.replaceRow(id, ['changed'])
+  table.appendRow(['added'])
+  const stats = table.stats()
+  await table.close()
+  assert.equal(table.reader.source, undefined)
+  assert.equal(table.edits, undefined)
+  assert.deepEqual(table.stats(), stats)
+  await assert.rejects(table.getRow(0), /Closed table/)
+  assert.throws(() => table.deleteRow(id), /Closed table/)
+})
+
+test('escaped quotes spanning multiple batches preserve Unicode and loose suffixes', async t => {
+  const value = '京"😀"'.repeat(8192)
+  const table = openBlob(new Blob(['"', value.replaceAll('"', '""'), '"tail,next']))
+  t.after(() => table.close())
+  assert.deepEqual((await table.getRow(0)).cells, [value + 'tail', 'next'])
+})
+
+test('sequential reads retain the next 1 MiB block across split rows', async t => {
+  const block = 2 ** 20
+  const cell = 'x'.repeat(2999)
+  const input = new Blob([(cell + '\n').repeat(1100)])
+  const table = openBlob(input, { cacheBytes: block })
+  t.after(() => table.close())
+  for (let i = 0; i < 1100; i++)
+    assert.equal((await table.getRow(i)).cells[0], cell)
+  assert.ok(table.stats().bytesRead <= input.size + 3 * 3000)
+})

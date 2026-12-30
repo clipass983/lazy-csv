@@ -351,7 +351,10 @@ export class ReadTable {
    */
   close(): Promise<void> {
     checkExtra(arguments, 0)
-    return this.closing ??= Promise.allSettled([this.queue, ...this.outputs]).then(() => this.locator.close())
+    return this.closing ??= Promise.allSettled([this.queue, ...this.outputs]).then(() => {
+      this.edits = undefined
+      return this.locator.close()
+    })
   }
 }
 
