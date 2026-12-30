@@ -49,7 +49,7 @@ export class TableCore extends ReadTable {
 
   /** Replace the row at zero-based position `n` via `getRow`. Await positional edits in order. */
   async replaceRowAt<T extends readonly string[]>(n: number, cells: Cells<T>) {
-    checkExtra(arguments)
+    checkEdit(arguments)
     const values = this.copy(cells)
     this.commitReplacement((await this.getRow(n)).id, values)
   }
@@ -57,7 +57,7 @@ export class TableCore extends ReadTable {
   /** Delete the row at zero-based position `n` via `getRow`. Await positional edits in order. */
   async deleteRowAt(n: number) {
     if (typeof arguments[1] === 'number') throw TypeError('pass one row index')
-    checkExtra(arguments, 1)
+    checkEdit(arguments, 1)
     this.deleteRow((await this.getRow(n)).id)
   }
 
@@ -66,7 +66,7 @@ export class TableCore extends ReadTable {
    * Await positional edits in order. Resolves to the new ID. Use `appendRow` at EOF.
    */
   async insertBeforeAt<T extends readonly string[]>(n: number, cells: Cells<T>) {
-    checkExtra(arguments)
+    checkEdit(arguments)
     const values = this.copy(cells)
     return this.commitInsertion((await this.getRow(n)).id, values)
   }
@@ -79,7 +79,7 @@ export class TableCore extends ReadTable {
 
   /** Replace the row with this ID, wherever it has shifted. Synchronous. */
   replaceRow<T extends readonly string[]>(id: RowId, cells: Cells<T>) {
-    checkExtra(arguments)
+    checkEdit(arguments)
     this.checkId(id, 'replaceRow')
     this.commitReplacement(id, this.copy(cells))
   }
@@ -87,21 +87,21 @@ export class TableCore extends ReadTable {
   /** Delete the row with this ID, wherever it has shifted. Synchronous. */
   deleteRow(id: RowId) {
     this.checkId(id, 'deleteRow')
-    checkExtra(arguments, 1)
+    checkEdit(arguments, 1)
     this.edits.change(id, null)
     this.revision++
   }
 
   /** Insert a row before the row with this ID. Returns the new row's ID. Synchronous. */
   insertBefore<T extends readonly string[]>(id: RowId, cells: Cells<T>): RowId {
-    checkExtra(arguments)
+    checkEdit(arguments)
     this.checkId(id, 'insertBefore')
     return this.commitInsertion(id, this.copy(cells))
   }
 
   /** Append synchronously without reading the input, even if empty. Returns the new row's ID. */
   appendRow<T extends readonly string[]>(cells: Cells<T>): RowId {
-    checkExtra(arguments, 1)
+    checkEdit(arguments, 1)
     return this.commitInsertion(undefined, this.copy(cells))
   }
 
@@ -189,4 +189,10 @@ export class TableCore extends ReadTable {
     }
     return output()
   }
+}
+
+function checkEdit(args: IArguments, start = 2) {
+  for (let i = start; i < args.length; i++)
+    if (typeof args[i] === 'string') throw TypeError('pass all cells in one row array')
+  checkExtra(args, start)
 }

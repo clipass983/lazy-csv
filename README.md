@@ -80,6 +80,11 @@ await withCsv('cities.tsv', async table => {
 
 Use `withCsv` for edits or repeated lookups.
 
+Await each positional edit in sequence.
+
+- With `Promise.all([table.deleteRowAt(0), table.deleteRowAt(1)])`, positions can shift and the second deletion can remove the wrong row.
+- In `table.deleteRowAt(0); await table.save("out.csv")`, the missing `await` lets `save` take its snapshot before the deletion.
+
 ```js
 import { writeFile } from 'node:fs/promises'
 import { withCsv } from 'lazy-csv'
@@ -190,7 +195,8 @@ Operations check for cancellation when dequeued and between reads or rows, rejec
 
 ## Rows and output
 
-- `await table.getRow(n)` returns a `Row` with `{ id, cells }` at the current position after edits. Invalid or missing positions reject with `RangeError`.
+- `await table.getRow(n)` returns a `Row` with `{ id, cells }` at the current position after edits. Invalid or missing positions reject with `RangeError`. If the scan encounters malformed CSV before it can establish that the position is past EOF, it can raise `CsvSyntaxError` first.
+- An empty file has zero rows. Each blank row counts once. A final newline ends the current row, so `a\n` has one row and `a\n\n` has two.
 - **`cells` is a copy.** After `const { id, cells } = await table.getRow(n)`, changing `cells[1]` only affects your copy. Call `table.replaceRow(id, cells)` to apply it.
 - **`stream()` and `save()` preserve original bytes by row.** They copy untouched rows. With `replaceRow` or `replaceRowAt`, they re-encode every cell in the row. In default mode, TSV bytes `FF 09 31 0A` decode to `['\uFFFD', '1']`. Changing only `cells[1]` to `'2'` and calling `replaceRow(id, cells)` produces `EF BF BD 09 32 0A`. The unchanged first cell now uses the UTF-8 encoding of U+FFFD. `validate()` detects the original `FF` as `INVALID_UTF8`.
 - Keep the branded `RowId` object for edits on the same table. Use `"added" in id` to distinguish added rows (`id.added`, a serial number) from originals (`id.index`, the original row number, and `[id.start, id.end)`, the original byte range). Copies, IDs from other tables and deleted IDs are rejected.
@@ -227,7 +233,7 @@ console.log(await readRow(path, 1))  // ['Tokyo', '3']
 
 On Node with `await using` support, `await using table = await openCsv(path)` calls `close()` on scope exit. Finish or cancel streams first.
 
-Node’s `openCsv`, `withCsv`, `readRow` and `readRows` accept `checkFileChanges: true` in their options (`FileOptions`). This adds a stat call after each file read and rejects if the open file’s size or modification time differs from when it was opened. It is off by default. Cached reads, path replacements and changes with matching metadata can go undetected. Keep the input immutable.
+Node’s `openCsv`, `withCsv`, `readRow` and `readRows` accept `checkFileChanges: true` in their options (`FileOptions`). This adds a stat call after each file read and rejects if the open file’s size or modification time (in nanoseconds, subject to filesystem precision) differs from when it was opened. It is off by default. Cached reads, path replacements and changes with matching metadata can go undetected. Keep the input immutable.
 
 `openCsv` rejects directory paths with `EISDIR`.
 

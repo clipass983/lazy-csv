@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Resolve Windows drive-relative save destinations against the drive’s working directory.
+- Compare nanosecond modification times in `checkFileChanges`.
+- Reject extra string arguments to edits with a `TypeError` before changing rows.
+- Document concurrent edits, missing awaits, blank rows, trailing newlines and error precedence in both READMEs.
 - Prefer the abort reason when a pending source read fails after cancellation in `getRow`, `rows` or `validate`.
 - Reject extra row arrays, IDs, a second numeric `deleteRowAt` position and misplaced options with a `TypeError` while allowing unrelated metadata.
 - Show how to delete multiple rows in descending order in both READMEs.

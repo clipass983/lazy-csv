@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, sep } from 'node:path'
+import paths, { dirname, sep } from 'node:path'
 import { link, lstat, rename, mkdtemp, open, rm, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import type { Abortable } from 'node:events'
@@ -108,6 +108,12 @@ function cleanup(dir: string) {
 
 /** Editable Node.js table. Use `openCsv` or `withCsv` for a path, or pass a `Source` to the constructor. */
 export class LazyTable extends TableCore {
+  // Preserve POSIX symlink/.. traversal. Windows tracks a cwd per drive.
+  private static savePath(path: string, api = paths) {
+    return api.sep === '\\' ? api.resolve(path)
+      : api.isAbsolute(path) ? path : process.cwd() + '/' + path
+  }
+
   /** Close the table on scope exit with `await using`. Finish streams first. */
   [Symbol.asyncDispose]() {
     checkExtra(arguments, 0)
@@ -131,7 +137,7 @@ export class LazyTable extends TableCore {
     if (typeof overwrite !== 'boolean') throw TypeError('Expected boolean overwrite option')
     const data = this.chunks()
     if (path.endsWith('/') || path.endsWith(sep)) throw Object.assign(new Error('Expected a file, got a directory'), { code: 'EISDIR', path })
-    if (!isAbsolute(path)) path = process.cwd() + sep + path
+    path = LazyTable.savePath(path)
     return this.trackOutput(this.write(path, data, overwrite))
   }
 
@@ -200,15 +206,15 @@ async function openFile(path: string, options: FileOptions = {}) {
     throw TypeError('Expected boolean checkFileChanges option')
   let file = await open(path, 'r')
   try {
-    let stat = await file.stat()
+    let stat = await file.stat({ bigint: true })
     if (stat.isDirectory()) throw Object.assign(new Error("Expected a file, got a directory"), { code: "EISDIR", path })
     let snapshot: string | undefined
     async function read(offset: number, length: number) {
       const buffer = Buffer.allocUnsafe(length)
       const { bytesRead } = await file.read(buffer, 0, length, offset)
       if (checkFileChanges) {
-        const now = await file.stat()
-        if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) throw Error('Source file changed')
+        const now = await file.stat({ bigint: true })
+        if (now.size !== stat.size || now.mtimeNs !== stat.mtimeNs) throw Error('Source file changed')
       }
       return buffer.subarray(0, bytesRead)
     }
@@ -221,9 +227,10 @@ async function openFile(path: string, options: FileOptions = {}) {
       return result
     }
 
+    const size = Number(stat.size)
     const windows = process.platform === 'win32'
     const table = new LazyTable({
-      size: stat.size,
+      size,
       read: windows ? (offset, length) => enqueue(() => read(offset, length)) : read,
       async close() {
         try {
@@ -235,8 +242,8 @@ async function openFile(path: string, options: FileOptions = {}) {
     }, { delimiter, strict, cacheBytes, indexBudgetBytes, recentRows, maxRowBytes })
 
     async function* originalBytes() {
-      for (let offset = 0; offset < stat.size;) {
-        const chunk = await read(offset, Math.min(1024 * 1024, stat.size - offset))
+      for (let offset = 0; offset < size;) {
+        const chunk = await read(offset, Math.min(1024 * 1024, size - offset))
         if (!chunk.length) throw Error('Source file changed')
         offset += chunk.length
         yield chunk
@@ -250,8 +257,7 @@ async function openFile(path: string, options: FileOptions = {}) {
         if (error.code !== 'ENOENT') throw error
       })
       if (!target?.isFile()) return
-      const input = await file.stat({ bigint: true })
-      if (target.dev !== input.dev || target.ino !== input.ino) return
+      if (target.dev !== stat.dev || target.ino !== stat.ino) return
 
       // Windows can reject replacement of an open file. Keep the original
       // bytes available even if the subsequent rename fails.
@@ -260,7 +266,7 @@ async function openFile(path: string, options: FileOptions = {}) {
         const copy = dir + sep + 'input'
         await writeFile(copy, originalBytes(), { flag: 'wx', mode: 0o600 })
         const next = await open(copy, 'r')
-        const nextStat = await next.stat().catch(async error => {
+        const nextStat = await next.stat({ bigint: true }).catch(async error => {
           await next.close()
           throw error
         })

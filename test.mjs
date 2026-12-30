@@ -1425,3 +1425,43 @@ test('extra rows and options fail before side effects, unrelated metadata is all
   assert.equal(csv.stats().reads, 0)
   assert.equal(await text(csv.stream()), 'a\nb')
 })
+
+test('save resolves Windows drive-relative paths and preserves POSIX filenames', async () => {
+  const { savePath } = LazyTable
+  const { win32, posix } = await import('node:path')
+  for (const name of ['D:out.csv', 'd:sub\\out.csv', 'D:\\out.csv', '\\\\host\\share\\out.csv'])
+    assert.equal(savePath(name, win32), win32.resolve(name))
+  assert.equal(savePath('D:out.csv', posix), process.cwd() + '/D:out.csv')
+  assert.equal(savePath('/link/../out', posix), '/link/../out')
+})
+
+test('checkFileChanges detects a nanosecond difference hidden by mtimeMs', async t => {
+  const handle = await import('node:fs/promises').then(fs => fs.open(new URL(import.meta.url)))
+  const proto = Object.getPrototypeOf(handle)
+  await handle.close()
+  const stat = proto.stat
+  let ns = 1700000000000000000n
+  t.mock.method(proto, 'stat', async function (options) {
+    const result = await stat.call(this, options)
+    result.mtimeNs = ns++
+    result.mtimeMs = options?.bigint ? 1700000000000n : 1700000000000
+    return result
+  })
+  await withCsv(import.meta.filename, async csv => {
+    await assert.rejects(csv.getRow(0), /Source file changed/)
+  }, { checkFileChanges: true })
+})
+
+test('extra string arguments fail before edits or reads', async t => {
+  const csv = table('a')
+  t.after(() => csv.close())
+  const hint = { name: 'TypeError', message: /one row array/ }
+  assert.throws(() => csv.appendRow(['x'], 'y'), hint)
+  const id = csv.appendRow(['b'])
+  assert.throws(() => csv.replaceRow(id, ['x'], undefined, ''), hint)
+  assert.throws(() => csv.insertBefore(id, ['x'], 'y'), hint)
+  await assert.rejects(csv.insertBeforeAt(0, ['x'], 'y'), hint)
+  await assert.rejects(csv.replaceRowAt(0, ['x'], 'y'), hint)
+  assert.equal(csv.stats().reads, 0)
+  assert.equal(await text(csv.stream()), 'a\nb')
+})

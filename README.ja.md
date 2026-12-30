@@ -80,6 +80,11 @@ await withCsv('cities.tsv', async table => {
 
 編集や繰り返しの取得には `withCsv` を使います。
 
+位置を指定する編集は 1 件ずつ `await` してください。
+
+- `Promise.all([table.deleteRowAt(0), table.deleteRowAt(1)])` では、削除で位置がずれて別の行を消すおそれがあります。
+- `table.deleteRowAt(0); await table.save("out.csv")` では、削除が反映される前に保存内容が確定します。
+
 ```js
 import { writeFile } from 'node:fs/promises'
 import { withCsv } from 'lazy-csv'
@@ -190,7 +195,8 @@ JavaScript で `getRow(0, {}, { signal })` や `validate({}, signal)` と書く�
 
 ## 行と出力
 
-- `await table.getRow(n)` は編集後の位置にある `Row`（`{ id, cells }`）を返します。無効な行番号や範囲外の指定は `RangeError` になります。
+- `await table.getRow(n)` は編集後の位置にある `Row`（`{ id, cells }`）を返します。無効な行番号や範囲外の指定は `RangeError` になります。 ただし、範囲外かどうかを確かめる走査中に構文エラーを検出すると、先に `CsvSyntaxError` が発生します。
+- 空ファイルは 0 行、空行は 1 行です。末尾の改行は直前の行を終えるだけなので、`a\n` は 1 行、`a\n\n` は 2 行です。
 - **`cells` はコピーです。** `const { id, cells } = await table.getRow(n)` の後で `cells[1]` を変えても、テーブルには `table.replaceRow(id, cells)` を呼ぶまで反映されません。
 - **`stream()` と `save()` は行単位で元のバイト列を保持します。** 未編集の行はそのままコピーし、`replaceRow` や `replaceRowAt` で置換した行は全セルを再エンコードします。既定モードで TSV の `FF 09 31 0A` を読むと `['\uFFFD', '1']` になります。`cells[1]` だけを `'2'` に変えて `replaceRow(id, cells)` を呼ぶと、出力は `EF BF BD 09 32 0A` です。未変更の 1 列目も U+FFFD の UTF-8 表現に変わります。`validate()` は元の `FF` を `INVALID_UTF8` として検出します。
 - 編集には同じテーブルで発行された ID オブジェクトをブランド付きの `RowId` 型のまま使います。`"added" in id` で追加行（通し番号 `id.added`）と元行（元の行番号 `id.index` とバイト範囲 `[id.start, id.end)`）を判別できます。複製した ID、別のテーブルの ID、削除済みの行の ID は使えません。
@@ -227,7 +233,7 @@ console.log(await readRow(path, 1))  // ['Tokyo', '3']
 
 `await using` 対応の Node では、`await using table = await openCsv(path)` と書くとスコープを抜ける際に `close()` が呼ばれます。ストリームはその前に終了またはキャンセルしてください。
 
-Node.js の `openCsv`、`withCsv`、`readRow`、`readRows` のオプション（`FileOptions`）で `checkFileChanges: true` を指定すると、ファイルを読み込むたびに stat を行い、開いた時点とサイズまたは更新時刻が異なる場合にエラーになります。既定では無効です。キャッシュからの取得、パスの差し替え、サイズと更新時刻が同じ変更は検出できないことがあります。入力は変更しないでください。
+Node.js の `openCsv`、`withCsv`、`readRow`、`readRows` のオプション（`FileOptions`）で `checkFileChanges: true` を指定すると、ファイルを読み込むたびに stat を行い、開いた時点とサイズまたは更新時刻（ファイルシステムの精度の範囲でナノ秒単位）が異なる場合にエラーになります。既定では無効です。キャッシュからの取得、パスの差し替え、サイズと更新時刻が同じ変更は検出できないことがあります。入力は変更しないでください。
 
 `openCsv` にディレクトリを指定すると `EISDIR` で失敗します。
 
