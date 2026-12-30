@@ -163,11 +163,20 @@ export class LazyTable extends TableCore {
   stream(): ByteReadable {
     checkExtra(arguments, 0)
     // destroy() can run while the generator is awaiting a short source read.
-    const stream: Readable = Readable.from(this.chunks({
+    const chunks = this.chunks({
       throwIfAborted() {
         if (stream.destroyed) throw Error()
       }
-    }), { objectMode: false })
+    })
+    async function* output() {
+      try {
+        yield* chunks
+      } catch (cause) {
+        // Readable.from treats a falsy destroy reason as a clean close.
+        throw cause || Error('Source read failed', { cause })
+      }
+    }
+    const stream: Readable = Readable.from(output(), { objectMode: false })
     return stream as ByteReadable
   }
 }

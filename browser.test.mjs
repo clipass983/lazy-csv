@@ -600,3 +600,60 @@ test('Blob readRows captures the entire request before reading the first row', a
     assert.deepEqual(await rows, [['a'],['b']])
   }
 })
+
+for (const reason of [null, undefined, 0, false, '', Error('read')]) {
+  const source = {
+    size: 2,
+    async read(offset) {
+      if (offset) throw reason
+      return encode('a')
+    }
+  }
+  test(`Node stream reports read rejection after data: ${String(reason)}`, async () => {
+    const stream = new NodeTable(source, { cacheBytes: 1 }).stream()
+    const events = []
+    let failure
+    stream.on('data', chunk => events.push(String(chunk)))
+    stream.on('error', error => { failure = error; events.push('error') })
+    stream.on('end', () => events.push('end'))
+    await new Promise(resolve => stream.once('close', resolve))
+    assert.deepEqual(events, ['a', 'error'])
+    if (reason) assert.equal(failure, reason)
+    else {
+      assert.ok(failure instanceof Error)
+      assert.equal(failure.cause, reason)
+    }
+  })
+  test(`Web stream rejects after data: ${String(reason)}`, async () => {
+    const reader = new LazyTable(source, { cacheBytes: 1 }).stream().getReader()
+    assert.deepEqual((await reader.read()).value, encode('a'))
+    await assert.rejects(reader.read(), error => error === reason)
+  })
+}
+
+for (const mode of ['abort', 'destroy', 'cancel']) {
+  test(`${mode} inside source.size prevents read`, async () => {
+    let stop, reads = 0
+    const Table = mode === 'cancel' ? LazyTable : NodeTable
+    const table = new Table({
+      get size() { stop?.(); return 1 },
+      async read() { reads++; return encode('a') }
+    })
+    if (mode === 'abort') {
+      const controller = new AbortController()
+      stop = () => controller.abort()
+      await assert.rejects(table.getRow(0, { signal: controller.signal }), { name: 'AbortError' })
+    } else if (mode === 'destroy') {
+      const stream = table.stream()
+      stop = () => stream.destroy()
+      await new Promise(resolve => stream.once('close', resolve).resume())
+    } else {
+      const reader = table.stream().getReader()
+      let cancelled
+      stop = () => { cancelled = reader.cancel() }
+      assert.equal((await reader.read()).done, true)
+      await cancelled
+    }
+    assert.equal(reads, 0)
+  })
+}

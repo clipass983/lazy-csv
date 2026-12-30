@@ -64,6 +64,7 @@ export class Reader {
     signal?.throwIfAborted()
     if (this.closed) throw Error('Closed table')
     this.checkSize()
+    signal?.throwIfAborted() // The size getter can cancel the operation.
     if (bulk && this.block >= 4096 && this.block < 1048576) {
       const base = Math.floor(offset / 1048576) * 1048576
       if (base !== this.bulkBase) {

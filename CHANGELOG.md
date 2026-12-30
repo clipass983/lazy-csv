@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Node.js streams emit `error` when a source read rejects with a falsy reason. The error retains the reason as `cause`.
+- Prevent another source read when a `Source.size` getter triggers abort, destroy or cancel.
 - Diagnose a bare signal or an object containing `signal` in extra arguments to `getRow`, `validate`, table constructors, `openCsv`, `openBlob`, `withCsv`, edits, `stream` and `save` with a `TypeError` pointing to the supported read options.
 - `rows().next(signal)` and `rows().next({ signal })` now reject with `TypeError`. Use `rows({ signal })`. The new `RowIterator` type also catches these mistakes in TypeScript. Bounded iterators check for structural edits and cancellation even on the pull immediately after the last row.
 - Node.js `destroy()` and browser `cancel()` stop additional source reads, including short-read retries. Pending reads can still finish.

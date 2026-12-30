@@ -93,6 +93,8 @@ await withCsv('input.csv', async table => {
 })
 ```
 
+未知のオプションキーは無視されます。`validate()` は原本のみを検証します。`getRow()` が返す `cells` はコピーです。変更を反映するには `replaceRow(row.id, row.cells)` を呼びます。
+
 `replaceRowAt(n, cells)`、`insertBeforeAt(n, cells)`、`deleteRowAt(n)` は 1 件ずつ await します。いずれも `getRow(n)` で現在の位置を調べるため、対象行がなければ `RangeError` になります。`replaceRowAt` と `insertBeforeAt` は呼び出し時に `cells` をコピーしてから行を取得します。`await insertBeforeAt(...)` の結果は新しい行の `RowId` です。挿入後の Tokyo の行番号は 2 です。位置が変わっても同じ行を編集するには、`getRow` で取得した ID を `replaceRow`、`insertBefore`、`deleteRow` に渡します。
 
 `await withCsv(path, fn, options?)` は `fn` の戻り値（値または Promise）を await し、例外時もテーブルを閉じます。`fn` の前に設定を渡すと `TypeError` になります。読み書きは `fn` 内で await してください。`await openCsv(path, options?)` で開いた場合は `finally` で `await table.close()` を呼びます。

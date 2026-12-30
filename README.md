@@ -93,6 +93,8 @@ await withCsv('input.csv', async table => {
 })
 ```
 
+Unknown option keys are ignored. `validate()` checks only the original input. `getRow()` returns a copy of the cells. To apply changes, call `replaceRow(row.id, row.cells)`.
+
 Await each `replaceRowAt(n, cells)`, `insertBeforeAt(n, cells)` or `deleteRowAt(n)` in order. Each calls `getRow(n)` at the current position, so a missing target rejects with `RangeError`. `replaceRowAt` and `insertBeforeAt` copy `cells` when called, before looking up the row. `insertBeforeAt` resolves to the new `RowId`. After the insert, Tokyo is at position 2. To keep targeting the same row across shifts, pass its ID from `getRow` to `replaceRow`, `insertBefore` or `deleteRow`.
 
 `await withCsv(path, fn, options?)` awaits the callback result and closes the table even if `fn` throws. The callback can return a value or a promise. Passing options before `fn` raises `TypeError`. Await all I/O inside `fn`. With `await openCsv(path, options?)`, call `await table.close()` in `finally`.
