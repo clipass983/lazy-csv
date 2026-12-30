@@ -9,7 +9,7 @@ export { RowTooLargeError, type ReadOptions, type Options, type Source, type Row
  * bytes. Pass `{ delimiter: '\t' }` for TSV. Await `close()` when done.
  */
 export function openBlob(blob: BlobInput, options?: Options): ReadTable {
-  checkExtra(arguments, 1)
+  checkExtra(arguments, 2, 1)
   return new ReadTable(new BlobSource(blob), options)
 }
 

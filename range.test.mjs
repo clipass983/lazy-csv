@@ -322,7 +322,7 @@ for(const phase of ['seek','decode']) for(const fail of [false,true]) {
       assert.equal(closes,0)
       release.resolve()
       if(mode==='retry') assert.deepEqual((await pending).cells,[n?'original':'inserted'])
-      else await assert.rejects(pending,e=>e===(mode==='current'?failure:reason))
+      else await assert.rejects(pending,e=>e===reason)
       await assert.rejects(waiting,e=>e===reason)
       assert.deepEqual((await follower).cells,[mode==='current'?'original':'inserted'])
       await closing

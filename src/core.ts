@@ -87,7 +87,7 @@ export interface RowIterator extends AsyncGenerator<Row, void> {
  */
 export class RowTooLargeError extends RangeError {
   constructor(readonly id: RowId, readonly bytes: number, readonly limit: number) {
-    super(`Source row has ${bytes} bytes, exceeding maxRowBytes (${limit})`)
+    super(`Row size ${bytes} > maxRowBytes ${limit}`)
     this.name = 'RowTooLargeError'
   }
 }
@@ -108,12 +108,15 @@ export function checkOptions(value: unknown, hint = "for TSV pass { delimiter: '
     throw TypeError(`Expected ${label} object; ${hint}`)
 }
 
-// Preserve unrelated extra arguments. Check for the key without invoking a signal getter.
-export function checkExtra(args: IArguments, start = 2, hint = 'pass { signal } to getRow, rows or validate') {
-  for (let i = start; i < args.length; i++) {
+// Inspect keys without invoking option getters. Open helpers also reject signals
+// in their final, otherwise valid options argument.
+const keys = 'delimiter strict cacheBytes indexBudgetBytes recentRows maxRowBytes checkFileChanges overwrite start end added'.split(' ')
+export function checkExtra(args: IArguments, start = 2, from = start, hint = 'pass one row or options object. Pass { signal } to getRow, rows or validate') {
+  for (let i = from; i < args.length; i++) {
     const value = args[i]
-    if (value && typeof value === 'object' && ('signal' in value || isSignal(value)))
-      throw TypeError(hint)
+    if (!value || typeof value !== 'object') continue
+    if ('signal' in value || isSignal(value) ||
+        i >= start && (Array.isArray(value) || keys.some(k => k in value))) throw TypeError(hint)
   }
 }
 
@@ -181,6 +184,7 @@ export class ReadTable {
    * After close, reports the final values before release.
    */
   stats() {
+    checkExtra(arguments, 0)
     const { reads, bytesRead } = this.reader
     return { reads, bytesRead, ...this.locator.stats() }
   }
@@ -225,7 +229,7 @@ export class ReadTable {
       const { next } = iterator
       iterator.next = function (value?: unknown) {
         try {
-          checkExtra(arguments, 0, hint)
+          checkExtra(arguments, 0, 0, hint)
         } catch (error) {
           return this.throw(error)
         }
@@ -339,6 +343,7 @@ export class ReadTable {
    * calls return the same promise. New reads and edits fail once closing starts.
    */
   close(): Promise<void> {
+    checkExtra(arguments, 0)
     return this.closing ??= Promise.allSettled([this.queue, ...this.outputs]).then(() => this.locator.close())
   }
 }

@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+- Prefer the abort reason when a pending source read fails after cancellation in `getRow`, `rows` or `validate`.
+- Reject extra row arrays, IDs, a second numeric `deleteRowAt` position and misplaced options with a `TypeError` while allowing unrelated metadata.
+- Show how to delete multiple rows in descending order in both READMEs.
 - Release cached blocks and index arrays on close while retaining final statistics.
 - Use 1 MiB input blocks for `cacheBytes` above 16 MiB to bound allocation on large sources.
 - Let colliding recent rows use a neighboring slot to avoid repeated scans without changing the index budget.

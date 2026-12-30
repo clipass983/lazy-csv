@@ -97,6 +97,12 @@ await withCsv('input.csv', async table => {
 
 `replaceRowAt(n, cells)`、`insertBeforeAt(n, cells)`、`deleteRowAt(n)` は 1 件ずつ await します。いずれも `getRow(n)` で現在の位置を調べるため、対象行がなければ `RangeError` になります。`replaceRowAt` と `insertBeforeAt` は呼び出し時に `cells` をコピーしてから行を取得します。`await insertBeforeAt(...)` の結果は新しい行の `RowId` です。挿入後の Tokyo の行番号は 2 です。位置が変わっても同じ行を編集するには、`getRow` で取得した ID を `replaceRow`、`insertBefore`、`deleteRow` に渡します。
 
+複数行を削除するときは、残りの対象位置がずれないように行番号の降順で削除します。
+
+```js
+for (const n of [3, 1]) await table.deleteRowAt(n)
+```
+
 `await withCsv(path, fn, options?)` は `fn` の戻り値（値または Promise）を await し、例外時もテーブルを閉じます。`fn` の前に設定を渡すと `TypeError` になります。読み書きは `fn` 内で await してください。`await openCsv(path, options?)` で開いた場合は `finally` で `await table.close()` を呼びます。
 
 `fn` と `close()` の片方だけが失敗すると、`await withCsv(...)` で元の例外がそのまま発生します。両方が失敗すると `AggregateError` が発生し、`errors[0]` と `cause` にコールバックの例外、`errors[1]` に `close()` の例外が入ります。

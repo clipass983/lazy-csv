@@ -147,6 +147,9 @@ export class Reader {
         n += count
       }
       return data
+    } catch (error) {
+      signal?.throwIfAborted()
+      throw error
     } finally {
       if (!--this.active) this.drained?.()
     }

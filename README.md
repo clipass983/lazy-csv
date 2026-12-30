@@ -97,6 +97,12 @@ Unknown option keys are ignored. `validate()` checks only the original input. `g
 
 Await each `replaceRowAt(n, cells)`, `insertBeforeAt(n, cells)` or `deleteRowAt(n)` in order. Each calls `getRow(n)` at the current position, so a missing target rejects with `RangeError`. `replaceRowAt` and `insertBeforeAt` copy `cells` when called, before looking up the row. `insertBeforeAt` resolves to the new `RowId`. After the insert, Tokyo is at position 2. To keep targeting the same row across shifts, pass its ID from `getRow` to `replaceRow`, `insertBefore` or `deleteRow`.
 
+Delete multiple rows in descending order so earlier positions stay valid.
+
+```js
+for (const n of [3, 1]) await table.deleteRowAt(n)
+```
+
 `await withCsv(path, fn, options?)` awaits the callback result and closes the table even if `fn` throws. The callback can return a value or a promise. Passing options before `fn` raises `TypeError`. Await all I/O inside `fn`. With `await openCsv(path, options?)`, call `await table.close()` in `finally`.
 
 If either `fn` or `close()` fails on its own, `withCsv` rejects with the original error. If both fail, it rejects with an `AggregateError`. Its `errors[0]` and `cause` hold the callback error, and `errors[1]` holds the close error.

@@ -110,6 +110,7 @@ function cleanup(dir: string) {
 export class LazyTable extends TableCore {
   /** Close the table on scope exit with `await using`. Finish streams first. */
   [Symbol.asyncDispose]() {
+    checkExtra(arguments, 0)
     return this.close()
   }
 
@@ -124,12 +125,12 @@ export class LazyTable extends TableCore {
    */
   async save(path: string, options: { overwrite?: boolean } = {}): Promise<void> {
     checkExtra(arguments)
-    if (typeof path !== 'string') throw TypeError('Expected a path string. Use fileURLToPath for file URLs')
+    if (typeof path !== 'string') throw TypeError('Expected path string. Use fileURLToPath')
     checkOptions(options, typeof options === 'boolean' ? 'pass { overwrite: true } instead' : 'pass { overwrite }', 'save options')
     const { overwrite = false } = options
     if (typeof overwrite !== 'boolean') throw TypeError('Expected boolean overwrite option')
     const data = this.chunks()
-    if (path.endsWith('/') || path.endsWith(sep)) throw Object.assign(new Error('Expected a file path, got a directory path'), { code: 'EISDIR', path })
+    if (path.endsWith('/') || path.endsWith(sep)) throw Object.assign(new Error('Expected a file, got a directory'), { code: 'EISDIR', path })
     if (!isAbsolute(path)) path = process.cwd() + sep + path
     return this.trackOutput(this.write(path, data, overwrite))
   }
@@ -145,7 +146,7 @@ export class LazyTable extends TableCore {
       } catch (error) {
         if (!overwrite && (error as NodeJS.ErrnoException).code === 'EEXIST')
           throw Object.assign(
-            new Error(`Destination already exists: ${path}. Save to a new path or pass { overwrite: true } to replace it`, { cause: error }),
+            new Error(`Destination already exists: ${path}. Pass { overwrite: true } to replace`, { cause: error }),
             { code: 'EEXIST', path })
         throw error
       }
@@ -188,7 +189,7 @@ export class LazyTable extends TableCore {
  * reject with `EISDIR`.
  */
 export async function openCsv(path: string, options: FileOptions = {}) {
-  checkExtra(arguments, 1)
+  checkExtra(arguments, 2, 1)
   return openFile(path, options)
 }
 
@@ -292,8 +293,8 @@ export async function withCsv<T>(
   run: (table: LazyTable) => T | PromiseLike<NoInfer<T>>,
   options?: FileOptions
 ): Promise<Awaited<T>> {
-  if (typeof run !== 'function') throw TypeError('Callback must be second in withCsv(path, callback, options?)')
-  checkExtra(arguments)
+  if (typeof run !== 'function') throw TypeError('Expected withCsv(path, callback, options?)')
+  checkExtra(arguments, 3, 2)
   return runFile<T>(path, run, options)
 }
 

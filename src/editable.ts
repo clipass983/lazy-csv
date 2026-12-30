@@ -56,6 +56,7 @@ export class TableCore extends ReadTable {
 
   /** Delete the row at zero-based position `n` via `getRow`. Await positional edits in order. */
   async deleteRowAt(n: number) {
+    if (typeof arguments[1] === 'number') throw TypeError('pass one row index')
     checkExtra(arguments, 1)
     this.deleteRow((await this.getRow(n)).id)
   }
@@ -85,8 +86,8 @@ export class TableCore extends ReadTable {
 
   /** Delete the row with this ID, wherever it has shifted. Synchronous. */
   deleteRow(id: RowId) {
-    checkExtra(arguments, 1)
     this.checkId(id, 'deleteRow')
+    checkExtra(arguments, 1)
     this.edits.change(id, null)
     this.revision++
   }

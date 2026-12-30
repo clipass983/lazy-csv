@@ -576,8 +576,8 @@ for (const [kind, token, code] of [
       release.resolve()
       const [first,skipped,...actual] = await results
       assert.equal(skipped.reason,reason,label)
-      if (fail && !shift) assert.equal(first.reason,failure,label)
-      else if (abort) assert.equal(first.reason,reason,label)
+      if (abort) assert.equal(first.reason,reason,label)
+      else if (fail && !shift) assert.equal(first.reason,failure,label)
       if (abort || fail) assert.equal(resumed[0],4,label)
       const expected = await Promise.allSettled(replay(fresh))
       const check = (result,syntax) => {

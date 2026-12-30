@@ -1381,3 +1381,47 @@ test('openCsv captures inherited strict settings before awaiting I/O', async t =
   t.after(() => table.close())
   await assert.rejects(table.getRow(0), { code: 'BARE_QUOTE' })
 })
+
+test('abort wins over a pending read failure and the queue recovers', async t => {
+  for (const read of [(csv, o) => csv.getRow(0, o), (csv, o) => csv.rows(o).next(), (csv, o) => csv.validate(o)]) {
+    const started = Promise.withResolvers(), pending = Promise.withResolvers()
+    const csv = new LazyTable({ size: 1, read() {
+      started.resolve()
+      return pending.promise
+    } })
+    t.after(() => csv.close())
+    const controller = new AbortController(), reason = Error('stop'), io = Error('I/O')
+    const result = read(csv, { signal: controller.signal })
+    await started.promise
+    controller.abort(reason)
+    pending.reject(io)
+    await assert.rejects(result, e => e === reason)
+    await assert.rejects(csv.getRow(0), e => e === io)
+  }
+})
+
+test('extra rows and options fail before side effects, unrelated metadata is allowed', async t => {
+  const extra = { get delimiter() { assert.fail() } }
+  const hint = { name: 'TypeError', message: /pass .*options/ }
+  for (const entry of ['lazy-csv/browser', 'lazy-csv/read']) {
+    const { openBlob } = await import(entry)
+    assert.throws(() => openBlob(new Blob(), {}, extra), hint)
+  }
+  await assert.rejects(openCsv('missing', {}, extra), hint)
+  await assert.rejects(withCsv('missing', assert.fail, {}, { checkFileChanges: true }), hint)
+  const csv = table('a')
+  t.after(() => csv.close())
+  const id = csv.appendRow(['b'], undefined, { metadata: true })
+  assert.throws(() => csv.appendRow(['C'], ['D']), /one row/)
+  assert.throws(() => csv.deleteRow(id, id), /one row/)
+  await assert.rejects(csv.deleteRowAt(0, 1), /one row index/)
+  assert.throws(() => csv.replaceRow(id, ['x'], ['y']), /one row/)
+  await assert.rejects(csv.insertBeforeAt(0, ['x'], ['y']), /one row/)
+  await assert.rejects(csv.getRow(0, {}, { end: 1 }), hint)
+  await assert.rejects(csv.validate({}, { strict: true }), hint)
+  await assert.rejects(csv.rows().next({ start: 1 }), /pass rows/)
+  assert.throws(() => csv.stream(extra), hint)
+  await assert.rejects(csv.save('unused', {}, { overwrite: true }), hint)
+  assert.equal(csv.stats().reads, 0)
+  assert.equal(await text(csv.stream()), 'a\nb')
+})

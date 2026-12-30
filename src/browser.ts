@@ -38,7 +38,7 @@ export class LazyTable extends TableCore {
  * bytes. Pass `{ delimiter: '\t' }` for TSV. Await `close()` when done.
  */
 export function openBlob(blob: BlobInput, options?: Options): LazyTable {
-  checkExtra(arguments, 1)
+  checkExtra(arguments, 2, 1)
   return new LazyTable(new BlobSource(blob), options)
 }
 
