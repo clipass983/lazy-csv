@@ -255,7 +255,7 @@ test('package metadata, license and translated examples agree',async()=>{
   const read=name=>readFile(new URL(name,import.meta.url),'utf8')
   const pkg=JSON.parse(await read('package.json'))
   assert.equal(pkg.license,'MIT')
-  assert.match(await read('LICENSE'),/Copyright \(c\) 2026 clipasu/)
+  assert.match(await read('LICENSE'),/Copyright \(c\) 2026 clipass/)
   assert.equal(pkg.scripts.prepare,'npm run build')
   const examples=await Promise.all(['README.md','README.ja.md'].map(async name=>
     (await read(name)).split("```js").slice(1).map(block => block.split("```")[0])))

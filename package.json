@@ -12,7 +12,7 @@
     "browser",
     "typescript"
   ],
-  "author": "clipasu",
+  "author": "clipass",
   "type": "module",
   "sideEffects": false,
   "exports": {
