@@ -7,45 +7,44 @@
 <meta name="description" content="Read and edit huge CSV files with small memory. Try it in your browser.">
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#ffffff;color:#1a1a1a;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
-.wrap{max-width:720px;margin:0 auto;padding:28px 18px 48px}
-.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-h1{font-size:30px;margin:0 0 4px}
-.lang{display:flex;gap:4px;flex:none;margin-top:6px}
-.lang button{padding:5px 12px;border-radius:999px;border:1px solid #e1e1e1;background:#ffffff;color:#6e6e6e;font:inherit;font-size:13px;cursor:pointer}
-.lang button.on{background:#326440;color:#fff;border-color:#326440}
-.sub{color:#6e6e6e;font-size:14px;margin:0 0 16px;line-height:1.7}
+body{margin:0;background:#fff;color:#111;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;font-size:15px}
+.wrap{max-width:860px;margin:0 auto;padding:32px 20px 56px}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:2px solid #111;padding-bottom:10px}
+h1{font-size:22px;margin:0;font-family:ui-monospace,Menlo,monospace;font-weight:600;letter-spacing:-.02em}
+.lang{display:flex;flex:none}
+.lang button{padding:3px 10px;border:1px solid #999;background:#fff;color:#555;font:inherit;font-size:12px;cursor:pointer;border-radius:0}
+.lang button+button{border-left:0}
+.lang button.on{background:#111;color:#fff;border-color:#111}
+.sub{color:#444;font-size:14px;margin:12px 0 4px;line-height:1.7}
 a{color:#326440}
-button{padding:10px 14px;border-radius:999px;border:1px solid #e1e1e1;background:#ffffff;color:#1a1a1a;font:inherit;font-size:14px;cursor:pointer}
-button.main{background:#326440;color:#fff;border-color:#326440;width:100%;padding:13px}
-button:disabled{opacity:.45;cursor:default}
-.row{display:flex;gap:6px;margin:10px 0;flex-wrap:wrap}
-.row button{flex:1}
-input[type=number]{width:120px;padding:9px;border:1px solid #e1e1e1;border-radius:999px;background:#ffffff;color:#1a1a1a;font:inherit;font-size:14px;text-align:center}
-.drop{margin:10px 0;padding:18px;border:1px dashed #e1e1e1;border-radius:12px;text-align:center;color:#6e6e6e;font-size:14px;background:#fafafa;cursor:pointer}
-.drop.over{border-color:#326440;color:#326440;background:#fafafa}
-.out{padding:16px;border:1px solid #e1e1e1;border-radius:12px;background:#fafafa;font-size:15px;line-height:1.9;white-space:pre-wrap;word-break:break-all;min-height:120px;font-family:ui-monospace,Menlo,monospace}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:12px 0;min-height:64px}
-.metric{border:1px solid #e1e1e1;border-radius:12px;padding:10px 12px;background:#ffffff}
-.metric .label{display:block;font-size:12px;color:#6e6e6e;margin-bottom:2px}
-.metric b{color:#1a1a1a;font-size:17px;font-variant-numeric:tabular-nums}
-.ratio{font-size:20px;font-weight:bold;color:#326440;margin:14px 0 0;min-height:28px}
-.ratio .sub2{display:block;font-size:13px;font-weight:normal;color:#6e6e6e;margin-top:2px}
-h2{font-size:15px;margin:26px 0 8px;color:#1a1a1a}
-.cancel-slot{min-height:44px}
-.editor-slot{min-height:150px}
-.note{font-size:12px;color:#6e6e6e;line-height:1.7}
-footer{margin-top:32px;font-size:13px;color:#6e6e6e}
+button{padding:8px 14px;border-radius:3px;border:1px solid #999;background:#fff;color:#111;font:inherit;font-size:14px;cursor:pointer}
+button:hover:not(:disabled){border-color:#111}
+button.main{background:#326440;color:#fff;border-color:#326440;width:100%;padding:11px;font-weight:600}
+button.main:hover:not(:disabled){background:#2a5638;border-color:#2a5638}
+button:disabled{opacity:.4;cursor:default}
+.row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap;align-items:center}
+.row button{flex:1 1 130px}
+input[type=number]{width:140px;padding:8px;border:1px solid #999;border-radius:3px;background:#fff;color:#111;font:inherit;font-size:14px;font-family:ui-monospace,Menlo,monospace}
+.drop{margin:8px 0;padding:14px;border:1px solid #bbb;border-radius:3px;text-align:left;color:#444;font-size:14px;background:#fff;cursor:pointer;width:100%;font:inherit}
+.drop.over{border-color:#326440;color:#326440;outline:1px solid #326440}
+.out{padding:14px;border:1px solid #999;border-radius:3px;background:#fff;font-size:14px;line-height:1.8;white-space:pre-wrap;min-height:110px;max-height:16rem;overflow:auto;font-family:ui-monospace,Menlo,monospace}
+.out.error{border-color:#111;font-weight:bold}
+.stats{margin:16px 0;border-top:1px solid #ddd}
+.metric{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:7px 2px;border-bottom:1px solid #ddd}
+.metric .label{font-size:13px;color:#555}
+.metric b{font-size:15px;font-weight:600;font-family:ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums;text-align:right}
+.ratio{font-size:16px;font-weight:600;margin:16px 0 0;min-height:26px;line-height:1.6}
+.ratio .sub2{display:block;font-size:13px;font-weight:normal;color:#555;margin-top:2px}
+h2{font-size:13px;margin:28px 0 10px;color:#111;font-weight:600;border-bottom:1px solid #ddd;padding-bottom:6px}
+.cancel-slot{min-height:40px}
+.editor-slot{min-height:140px}
+.note{font-size:12px;color:#666;line-height:1.8;border-top:1px solid #ddd;padding-top:12px;margin-top:24px}
+footer{margin-top:20px;font-size:13px;color:#555}
 body{overflow-wrap:anywhere;accent-color:#326440}
 :focus-visible{outline:2px solid #326440;outline-offset:2px}
-.drop,textarea{width:100%;font:inherit}
-textarea{padding:10px;border:1px solid #aaa;border-radius:8px;resize:vertical}
-.row{align-items:center}
-.row button{flex:1 1 130px}
-.out{max-height:16rem;overflow:auto;word-break:normal}
-.out.error{border-color:#222;font-weight:bold}
+textarea{width:100%;font:inherit;padding:10px;border:1px solid #999;border-radius:3px;resize:vertical}
 label{font-size:14px}
-@media(max-width:480px){.wrap{padding:16px 12px}input[type=number],textarea{font-size:16px}}
+@media(max-width:480px){.wrap{padding:20px 14px}input[type=number],textarea{font-size:16px}}
 </style>
 </head>
 <body>
