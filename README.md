@@ -1,12 +1,14 @@
 # lazy-csv
 
+[![npm](https://img.shields.io/npm/v/lazy-csv?style=flat-square&color=6e7781)](https://www.npmjs.com/package/lazy-csv) [![CI](https://img.shields.io/github/actions/workflow/status/clipass983/lazy-csv/ci.yml?style=flat-square)](https://github.com/clipass983/lazy-csv/actions/workflows/ci.yml) ![license](https://img.shields.io/github/license/clipass983/lazy-csv?style=flat-square&color=6e7781)
+
 [日本語](README.ja.md)
 
 lazy-csv reads and edits rows in a large UTF-8 CSV or TSV without loading the whole file into memory. Opening a file reads no data. The first lookup scans up to the requested row and builds a sparse index. Later lookups can resume from nearby checkpoints, even when moving backwards. You can replace, insert or delete rows and stream or save the result.
 
 For a single sequential pass, a forward-only parser is simpler. For a small file whose cells are used repeatedly, loading everything into an array is faster.
 
-Node.js 22+ and browsers · ESM · No runtime dependencies · [Live demo](https://clipass983.github.io/lazy-csv/) · MIT
+Node.js 22+ and browsers · ESM · No runtime dependencies · [Live demo](https://clipass983.github.io/lazy-csv/)
 
 [API](#public-api) · [Node.js](#nodejs) · [Browser](#browser) · [Read-only](#read-only) · [TSV and validation](#delimiters-and-validation) · [Examples](examples/)
 

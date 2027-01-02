@@ -1,12 +1,14 @@
 # lazy-csv
 
+[![npm](https://img.shields.io/npm/v/lazy-csv?style=flat-square&color=6e7781)](https://www.npmjs.com/package/lazy-csv) [![CI](https://img.shields.io/github/actions/workflow/status/clipass983/lazy-csv/ci.yml?style=flat-square)](https://github.com/clipass983/lazy-csv/actions/workflows/ci.yml) ![license](https://img.shields.io/github/license/clipass983/lazy-csv?style=flat-square&color=6e7781)
+
 [English](README.md)
 
 lazy-csv は、大きな UTF-8 の CSV や TSV をすべてメモリに読み込まずに、行を取得・編集できるライブラリです。ファイルを開いただけではデータを読み込みません。初回取得時に指定行まで順に走査して疎な索引を作成し、以降は前の行に戻るときも近くのチェックポイントから走査を再開できます。行の置換・挿入・削除ができ、結果はストリームまたはファイルに書き出せます。
 
 一度だけ順に読む場合は、前方向パーサーの方が単純です。小さなファイルの全セルを繰り返し使う場合は、配列に読み込む方が高速です。
 
-Node.js 22 以降・ブラウザ · ESM · 実行時依存なし · [デモ](https://clipass983.github.io/lazy-csv/) · MIT
+Node.js 22 以降・ブラウザ · ESM · 実行時依存なし · [デモ](https://clipass983.github.io/lazy-csv/)
 
 [公開 API](#公開-api) · [Node.js](#nodejs) · [ブラウザ](#ブラウザ) · [読み取り専用](#読み取り専用) · [TSVと入力検証](#区切り文字と入力検証) · [実行例](examples/)
 
